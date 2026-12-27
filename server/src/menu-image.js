@@ -17,48 +17,66 @@ const load = () => (ready ??= (async () => {
 })());
 
 const esc = (s) => s.replace(/[\u0000-\u001f]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const text = (s, x, y, size, fill, bold) =>
-  `<text x="${x}" y="${y}" font-family="Golos Text" font-weight="${bold ? 700 : 400}" font-size="${size}" fill="${fill}">${esc(s)}</text>`;
+export const text = (s, x, y, size, fill, bold, attrs = '') =>
+  `<text x="${x}" y="${y}" font-family="Golos Text" font-weight="${bold ? 700 : 400}" font-size="${size}" fill="${fill}"${attrs}>${esc(s)}</text>`;
 
-export async function renderMenu({ day, dishes, extras, title, note, orientation, theme }) {
+const widths = new Map(); // ширина слова при размере 100: переносы и подбор размера считаются по ней
+const SPACE = 27;
+const words = (s) => s.split(/(?<!(?:^| )\S{1,2}) /); // «со», «в» и «/» не остаются в конце строки
+
+/** Холст W×H: рисование строк и расчёт переносов. */
+export async function createCanvas(W, H) {
   const fonts = await load();
-  const c = THEMES[theme] ?? THEMES.dark;
-  const portrait = orientation === 'portrait';
-  const [W, H] = portrait ? [1080, 1920] : [1920, 1080];
   const make = (body) => new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${body}</svg>`, {
     font: { fontBuffers: fonts, defaultFontFamily: 'Golos Text' },
   });
-
-  // Ширина слова при размере 100: переносы и подбор размера считаются по ней.
-  const widths = new Map();
   const wordWidth = (word, bold) => {
     const k = `${bold}${word}`;
     if (!widths.has(k)) {
       const r = make(text(word, 0, 100, 100, '#000', bold));
       const box = r.getBBox();
+      if (widths.size > 20_000) widths.clear();
       widths.set(k, box ? box.x + box.width : 0);
       box?.free();
       r.free();
     }
     return widths.get(k);
   };
-  const SPACE = 27;
-  const words = (s) => s.split(/(?<!(?:^| )\S{1,2}) /); // «со», «в» и «/» не остаются в конце строки
-  const wrap = (s, size, max, bold) => {
-    const lines = [];
-    let width = Infinity;
-    for (const word of words(s)) {
-      const w = (wordWidth(word, bold) * size) / 100;
-      if (width + (SPACE * size) / 100 + w <= max) {
-        lines[lines.length - 1] += ` ${word}`;
-        width += (SPACE * size) / 100 + w;
-      } else {
-        lines.push(word);
-        width = w;
+  return {
+    /** Ширина строки. */
+    measure: (s, size, bold) => ((s.split(' ').reduce((n, w) => n + wordWidth(w, bold), 0) + SPACE * (s.split(' ').length - 1)) * size) / 100,
+    wrap(s, size, max, bold) {
+      const lines = [];
+      let width = Infinity;
+      for (const word of words(s)) {
+        const w = (wordWidth(word, bold) * size) / 100;
+        if (width + (SPACE * size) / 100 + w <= max) {
+          lines[lines.length - 1] += ` ${word}`;
+          width += (SPACE * size) / 100 + w;
+        } else {
+          lines.push(word);
+          width = w;
+        }
       }
-    }
-    return { lines, fits: words(s).every((word) => (wordWidth(word, bold) * size) / 100 <= max) };
+      return { lines, fits: words(s).every((word) => (wordWidth(word, bold) * size) / 100 <= max) };
+    },
+    png(body) {
+      const r = make(body);
+      const image = r.render();
+      const png = Buffer.from(image.asPng());
+      image.free();
+      r.free();
+      return png;
+    },
   };
+}
+
+export async function renderMenu({ day, dishes, extras, title, note, orientation, theme }) {
+  const c = THEMES[theme] ?? THEMES.dark;
+  const portrait = orientation === 'portrait';
+  const [W, H] = portrait ? [1080, 1920] : [1920, 1080];
+  const { wrap, png } = await createCanvas(W, H);
+
   /** Самый крупный размер, при котором абзацы помещаются в прямоугольник. */
   const fit = (paragraphs, { width, height, max, min, bold, gap }) => {
     for (let size = max; ; size -= 2) {
@@ -96,7 +114,7 @@ export async function renderMenu({ day, dishes, extras, title, note, orientation
   const dishArea = area.h - (more ? more.total + 60 : 0);
   const list = fit(dishes, { width: area.w, height: dishArea, max: portrait ? 92 : 88, min: 20, bold: true, gap: 0.62 });
 
-  const r = make([
+  return png([
     `<rect width="${W}" height="${H}" fill="${c.bg}"/><rect width="${panel.w}" height="${panel.h}" fill="${c.panel}"/>`,
     head ? draw(head, px, portrait ? 64 : pad, c.panelText) : '',
     draw(name, px, footTop - name.total - (foot ? 14 : 0), c.panelText),
@@ -104,9 +122,4 @@ export async function renderMenu({ day, dishes, extras, title, note, orientation
     draw(list, area.x, portrait ? area.y : area.y + Math.max(0, (dishArea - list.total) / 2), c.text),
     more ? draw(more, area.x, area.y + area.h - more.total, c.soft) : '',
   ].join(''));
-  const image = r.render();
-  const png = Buffer.from(image.asPng());
-  image.free();
-  r.free();
-  return png;
 }

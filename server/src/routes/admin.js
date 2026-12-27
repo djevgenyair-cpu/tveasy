@@ -6,7 +6,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { bearer, loginError, passwordError } from '../auth.js';
 import { tx } from '../db.js';
-import { menuTemplate } from '../menu-template.js';
+import { menuTemplate, priceTemplate } from '../menu-template.js';
 import { nowIso, removeExpired } from '../expiry.js';
 import { PORTAL_CODE_LENGTH, normalizePublicUrl } from '../pairing.js';
 import { createZip, safeNames } from '../zip.js';
@@ -362,18 +362,19 @@ export default async function adminRoutes(app, { ctx }) {
   });
 
   // ---------- Меню из Google Таблицы ----------
-  // Список приходит вместе с медиа (поле sheet). Тело: { url, title, note, orientation, theme, hideOld, name?, folderId? }.
+  // Список приходит вместе с медиа (поле sheet). Тело: { kind: 'week' | 'price', url, title, note, orientation, theme, hideOld, name?, folderId? }.
   const sheetError = (e) => (e.sheet ? bad(e.message) : e);
-  /** { day? } → меню по дням и картинка одного дня, ничего не сохраняя. */
+  /** { day? } → номера дней (страниц) и картинка одного дня (страницы), ничего не сохраняя. */
   app.post('/sheets/preview', async (req) => sheets.preview(req.body ?? {}).catch((e) => { throw sheetError(e); }));
 
-  // Шаблон таблицы для меню: даты недели в нём уже стоят.
+  // Шаблон таблицы: ?kind=price — меню с ценами, иначе меню на неделю с датами этой недели.
   app.get('/sheets/template', async (req, reply) => {
-    const file = await menuTemplate();
+    const price = req.query.kind === 'price';
+    const file = await (price ? priceTemplate() : menuTemplate());
     reply
       .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       .header('cache-control', 'no-store')
-      .header('content-disposition', attachment('tveasy-business-lunch.xlsx'));
+      .header('content-disposition', attachment(price ? 'tveasy-menu.xlsx' : 'tveasy-business-lunch.xlsx'));
     return reply.send(file);
   });
 
@@ -522,7 +523,7 @@ export default async function adminRoutes(app, { ctx }) {
   const ZIP_TTL = 10 * 60_000;
   const zipEntries = (ids) => {
     const get = db.prepare('SELECT name, filename, created_at AS createdAt FROM media WHERE id = ?');
-    const rows = ids.map((i) => sheets.file(i) ?? get.get(i)).filter(Boolean).flatMap((m) => {
+    const rows = ids.flatMap((i) => sheets.downloads(i) ?? get.get(i) ?? []).flatMap((m) => {
       const file = path.join(mediaDir, m.filename);
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       return stat ? [{ name: m.name, path: file, size: stat.size, date: new Date(`${m.createdAt.replace(' ', 'T')}Z`) }] : [];
