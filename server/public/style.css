@@ -787,7 +787,7 @@ dialog#ask.wide { width: min(92vw, 620px); }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 
 /* ============ Меню из Google Таблицы ============ */
-dialog#sheet-dlg { width: min(94vw, 1040px); }
+dialog#sheet-dlg, dialog#html-dlg { width: min(94vw, 1040px); }
 .sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
 .sheet-fields { display: grid; gap: 14px; align-content: start; }
 .sheet-fields p { margin: -6px 0 0; }
@@ -804,3 +804,16 @@ dialog#sheet-dlg { width: min(94vw, 1040px); }
 .day-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .day-tabs button.secondary[aria-pressed="true"], .day-tabs button.secondary[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 @media (max-width: 760px) { .sheet-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* HTML-код */
+.fld textarea { width: 100%; font-weight: 400; }
+.fld .html-code { font: 13.5px/1.5 ui-monospace, Consolas, monospace; resize: vertical; white-space: pre; overflow: auto; }
+.html-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.html-opts input[type=color] { height: 46px; padding: 5px; cursor: pointer; }
+.html-frame { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; background: #000; }
+.html-frame.portrait { width: auto; height: 52vh; aspect-ratio: 9 / 16; margin: 0 auto; }
+#preview-body .html-frame { width: min(84vw, 1100px); }
+.code-thumb { display: grid; place-items: center; width: 100%; height: 100%; background: var(--surface-2); color: var(--accent); }
+.code-thumb svg { width: 26px; height: 26px; }
+.pick-thumb .code-thumb { aspect-ratio: 16 / 9; border-radius: 8px; }
+span.thumb { overflow: hidden; }

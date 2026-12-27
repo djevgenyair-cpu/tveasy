@@ -1,5 +1,6 @@
 import { bearer } from '../auth.js';
 import { buildManifest } from '../manifest.js';
+import { parseFeatures } from '../player-support.js';
 import { sheetFile } from '../sheets.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // без 0/O, 1/I/L
@@ -57,9 +58,11 @@ export default async function playerRoutes(app, { ctx }) {
   app.get('/manifest', async (req, reply) => {
     const d = device(req, reply);
     if (!d) return reply;
+    const features = parseFeatures(req.headers['x-player-features']);
     db.prepare(
-      "UPDATE displays SET last_seen = datetime('now'), ip = ?, platform = coalesce(?, platform), app_version = coalesce(?, app_version) WHERE id = ?",
-    ).run(req.ip, req.headers['x-player-platform'] ?? null, req.headers['x-player-version'] ?? null, d.id);
+      "UPDATE displays SET last_seen = datetime('now'), ip = ?, platform = coalesce(?, platform), app_version = coalesce(?, app_version), features = ? WHERE id = ?",
+    ).run(req.ip, req.headers['x-player-platform'] ?? null, req.headers['x-player-version'] ?? null, features, d.id);
+    d.features = features;
     if (!d.paired) return { status: 'pending', pairCode: d.pair_code, serverId: auth.serverId };
     // Строка о неоплаченной подписке не входит в version: она появляется и исчезает, не перезапуская показ.
     return { status: 'ok', serverId: auth.serverId, ...excess.manifest(d, () => buildManifest(db, d)), notice: subscription.screenNotice() };

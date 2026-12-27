@@ -116,6 +116,7 @@ const ICONS = {
   up: '<path d="M12 19V5.5m-5.5 5.5L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5v13.5m-5.5-5.5 5.5 5.5 5.5-5.5"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 5v8A1.5 1.5 0 0 0 6 14.5h-.5"/>',
+  code: '<path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5M13.5 5l-3 14"/>',
   table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
   close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -252,8 +253,15 @@ function groupedOptions(list, folders, selected, empty) {
 }
 const playlistOptions = groupedOptions;
 
+/** Миниатюра файла в списках; attrs — атрибуты для просмотра и перетаскивания. */
+const thumb = (id, type, attrs = '') =>
+  type === 'image' ? `<img ${attrs} src="${fileUrl(id)}">`
+    : type === 'video' ? `<video ${attrs} preload="metadata" muted src="${fileUrl(id)}#t=1"></video>`
+      : `<span ${attrs}><span class="code-thumb">${ic('code')}</span></span>`;
+
 /** Окно просмотра файла. m: { id, name, type, size?, createdAt?, expiresAt?, expired? } */
 function openPreview(m) {
+  if (m.type === 'html') return safe(openHtmlPreview)(m);
   const dlg = $('#preview');
   $('#preview-title').textContent = m.name;
   $('#preview-body').innerHTML =
@@ -377,6 +385,127 @@ function sheetDialog({ m = null, folderId = null } = {}) {
       }
     };
     $('[data-tpl]', dlg).onclick = () => startDownload(`/api/admin/sheets/template?t=${encodeURIComponent(token)}`);
+    $('[data-cancel]', dlg).onclick = () => dlg.close();
+    dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
+    dlg.showModal();
+    show();
+  });
+}
+
+// ---------------- HTML-код ----------------
+/**
+ * Страница с чужим кодом в окне админки. sandbox без allow-same-origin: код не видит ни админку, ни вход в неё.
+ * Содержимое задаётся свойством, а не через innerHTML.
+ */
+function htmlFrame(page, portrait) {
+  const f = document.createElement('iframe');
+  f.className = `html-frame${portrait ? ' portrait' : ''}`;
+  f.title = 'Как это выглядит на экране';
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.srcdoc = page;
+  return f;
+}
+
+async function openHtmlPreview(m) {
+  const { page } = await api('/html/preview', { method: 'POST', body: await api(`/html/${m.id}`) });
+  const dlg = $('#preview');
+  $('#preview-title').textContent = m.name;
+  $('#preview-body').replaceChildren(htmlFrame(page));
+  $('#preview-meta').textContent = ['HTML-код', m.expiresAt ? `${m.expired ? 'срок истёк' : 'показывать до'} ${fmtDateTime(m.expiresAt)}` : null].filter(Boolean).join(' · ');
+  dlg.onclose = () => ($('#preview-body').innerHTML = '');
+  $('#preview-close').onclick = () => dlg.close();
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  dlg.showModal();
+}
+
+/** Окно добавления HTML-кода или правки элемента m. Возвращает { id, name }, если сохранили, иначе null. */
+async function htmlDialog({ m = null, folderId = null } = {}) {
+  const dlg = $('#html-dlg');
+  const [w, media, old] = await Promise.all([
+    m ? api(`/html/${m.id}`) : { code: '', background: '#000000', zoom: 100, center: false },
+    m ? [] : api('/media'),
+    api('/html/old-screens'),
+  ]);
+  const taken = new Set(media.map((x) => x.name.trim().toLocaleLowerCase('ru')));
+  let name = m?.name ?? 'HTML-код';
+  for (let i = 2; !m && taken.has(name.toLocaleLowerCase('ru')); i++) name = `HTML-код ${i}`;
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  dlg.innerHTML = `<form class="sheet-form">
+    <h3>${m ? 'HTML-код' : 'Добавить HTML-код'}</h3>
+    <div class="sheet-cols">
+      <div class="sheet-fields">
+        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(name)}"></label>
+        <label class="fld"><span>Код</span><textarea name="code" class="html-code" required rows="11" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="&lt;h1&gt;Скидка 20 % до пятницы&lt;/h1&gt;"></textarea></label>
+        <p class="muted small">Подойдёт код виджета с другого сайта или целая страница со стилями и скриптами. Короткая сторона экрана — 1080 точек.</p>
+        <div class="html-opts">
+          <label class="fld"><span>Масштаб</span><select name="zoom">${[50, 75, 100, 125, 150, 200, 300, 400].map((z) => opt(z, `${z} %`, w.zoom)).join('')}</select></label>
+          <label class="fld"><span>Фон</span><input type="color" name="background" value="${esc(w.background)}"></label>
+        </div>
+        <label class="sheet-check" data-center><input type="checkbox" name="center" ${w.center ? 'checked' : ''}><span>Поставить по центру экрана</span></label>
+      </div>
+      <div class="sheet-view">
+        <div class="day-tabs" role="group" aria-label="Положение экрана">
+          <button type="button" class="secondary" data-side="" aria-pressed="true">Горизонтальный</button>
+          <button type="button" class="secondary" data-side="1" aria-pressed="false">Вертикальный</button>
+        </div>
+        <div data-view><p class="muted">Вставьте код, и здесь появится экран.</p></div>
+        <p class="muted small">Звук на экране выключен. Часть сайтов (например, YouTube) не открывается в этом окне, но работает на экране.</p>
+      </div>
+    </div>
+    ${old.length ? `<p class="sheet-old">Плеер на этих экранах нужно обновить, иначе они пропустят HTML-код: ${esc(old.slice(0, 5).join(', '))}${old.length > 5 ? ` и ещё ${old.length - 5}` : ''}.</p>` : ''}
+    <p class="error" data-err role="alert"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="secondary" data-cancel>Отмена</button>
+      <button data-save>${m ? 'Сохранить' : 'Добавить'}</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  form.code.value = w.code;
+  const box = $('[data-view]', dlg);
+  const err = $('[data-err]', dlg);
+  const body = () => ({ ...Object.fromEntries(new FormData(form)), center: form.center.checked });
+  let portrait = false;
+  let run = 0;
+  let timer = null;
+  const show = async () => {
+    const n = ++run;
+    // Готовая страница расставляет всё сама, «по центру» к ней не относится.
+    $('[data-center]', dlg).hidden = /<!doctype|<html[\s>]|<body[\s>]/i.test(form.code.value);
+    if (!form.code.value.trim()) return;
+    try {
+      const { page } = await api('/html/preview', { method: 'POST', body: body() });
+      if (n !== run) return;
+      err.textContent = '';
+      box.replaceChildren(htmlFrame(page, portrait));
+    } catch (e) {
+      if (n === run) err.textContent = e.message;
+    }
+  };
+  form.oninput = (e) => {
+    if (e.target.name === 'name') return;
+    clearTimeout(timer);
+    timer = setTimeout(show, 500);
+  };
+  dlg.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => {
+    portrait = !!b.dataset.side;
+    dlg.querySelectorAll('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    show();
+  }));
+  return new Promise((resolve) => {
+    let saved = null;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('[data-save]', dlg);
+      btn.disabled = true;
+      try {
+        const r = await api(m ? `/html/${m.id}` : '/html', { method: m ? 'PUT' : 'POST', body: { ...body(), folderId } });
+        saved = { id: m?.id ?? r.id, name: form.name.value.trim() };
+        dlg.close();
+      } catch (ex) {
+        err.textContent = ex.message;
+        btn.disabled = false;
+      }
+    };
     $('[data-cancel]', dlg).onclick = () => dlg.close();
     dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
     dlg.showModal();
@@ -1244,13 +1373,13 @@ async function viewMedia(view) {
               <tr data-id="${m.id}" class="${m.expired ? 'expired' : ''}">
                 <td class="check"><input type="checkbox" data-check></td>
                 <td class="mark" title="${m.expired ? 'Срок действия истёк — файл убран из плейлистов' : ''}"><span class="dot ${m.expired ? 'expired' : 'none'}"></span></td>
-                <td class="drag-cell">${m.type === 'image' ? `<img class="thumb clickable" data-preview loading="lazy" src="${fileUrl(m.id)}" title="Открыть">` : `<video class="thumb clickable" data-preview preload="metadata" muted src="${fileUrl(m.id)}#t=1" title="Открыть"></video>`}</td>
+                <td class="drag-cell">${thumb(m.id, m.type, 'class="thumb clickable" data-preview loading="lazy" title="Открыть"')}</td>
                 <td class="name-cell">
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     <button class="link file-name" data-preview title="Открыть">${esc(m.name)}</button>
-                    <button class="link" data-rename title="${m.sheet ? 'Изменить меню' : 'Переименовать'}">${ic('edit')}</button>
+                    <button class="link" data-rename title="${m.sheet ? 'Изменить меню' : m.type === 'html' ? 'Изменить код' : 'Переименовать'}">${ic('edit')}</button>
                   </div>
-                  ${m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
+                  ${m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${{ video: 'видео', html: 'HTML-код' }[m.type] ?? 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
                   ${m.folderId != null && m.folderId !== curFolder?.id && mediaFolder !== 'none' ? `<div class="folder-tag">${ic('folder')}${esc(tree.path(m.folderId))}</div>` : ''}
                   ${m.expired ? '<div class="expired-note">срок действия истёк</div>' : ''}
                 </td>
@@ -1354,10 +1483,16 @@ async function viewMedia(view) {
   const newEntries = (files) => files.map((f) => ({ file: f, name: f.name, status: 'wait', progress: 0, note: '' }));
   pageActions(`<input type="file" id="files" multiple accept="image/*,video/*" hidden>
     <button class="secondary" id="add-sheet" title="Меню на каждый день недели из вашей таблицы">${ic('table')} Google Таблица</button>
+    <button class="secondary" id="add-html" title="Показать на экране свой HTML-код или виджет с другого сайта">${ic('code')} HTML-код</button>
     <button id="upload" title="${esc(curFolder ? `В папку «${tree.path(curFolder.id)}»` : 'В библиотеку, без папки')}">${ic('upload')} Загрузить файлы</button>`);
   $('#add-sheet').onclick = safe(async () => {
     if (!(await sheetDialog({ folderId: curFolder?.id ?? null }))) return;
     toast('Меню добавлено. Теперь добавьте его в плейлист');
+    route();
+  });
+  $('#add-html').onclick = safe(async () => {
+    if (!(await htmlDialog({ folderId: curFolder?.id ?? null }))) return;
+    toast('HTML-код добавлен. Теперь добавьте его в плейлист');
     route();
   });
   const picker = $('#files');
@@ -1578,6 +1713,8 @@ async function viewMedia(view) {
     tr.querySelectorAll('[data-preview]').forEach((el) => (el.onclick = () => openPreview(m)));
     $('[data-rename]', tr).onclick = m.sheet
       ? safe(async () => { if (await sheetDialog({ m })) { toast('Меню сохранено'); route(); } })
+      : m.type === 'html'
+        ? safe(async () => { if (await htmlDialog({ m })) { toast('HTML-код сохранён'); route(); } })
       : () => startRename(tr, m);
     // Перетаскивание в папку слева — за любое место строки. Если строка отмечена, едут все отмеченные.
     tr.draggable = true;
@@ -1739,14 +1876,14 @@ function pickMedia({ media, folders, title }) {
   const visible = () => media.filter((m) =>
     (pickerFolder === 'all' || (pickerFolder === 'none' ? m.folderId == null : pickerIds.has(m.folderId))) &&
     (!search || m.name.toLocaleLowerCase('ru').includes(search))).sort(MEDIA_SORTS[pickerSort].cmp);
-  const lenLabel = (m) => (m.sheet ? 'меню из таблицы' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
+  const lenLabel = (m) => (m.sheet ? 'меню из таблицы' : m.type === 'html' ? 'HTML-код' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
   const summary = () => {
     const n = selected.length;
     let total = 0, unknown = false;
     const imgDur = Number($('[data-imgdur]', dlg).value) || IMAGE_DEFAULT_SEC;
     for (const id of selected) {
       const m = media.find((x) => x.id === id);
-      if (m.type === 'image') total += imgDur;
+      if (m.type !== 'video') total += imgDur;
       else if (videoDurations.has(id)) total += videoDurations.get(id);
       else unknown = true;
     }
@@ -1768,7 +1905,7 @@ function pickMedia({ media, folders, title }) {
     grid.innerHTML = list.length ? list.map((m) => `
       <div class="pick" data-id="${m.id}" title="${esc(m.name)} · добавлен ${fmtDateTime(fromSqlUtc(m.createdAt))}">
         <div class="pick-thumb">
-          ${m.type === 'image' ? `<img loading="lazy" src="${fileUrl(m.id)}" draggable="false">` : `<video preload="metadata" muted src="${fileUrl(m.id)}#t=1"></video>`}
+          ${thumb(m.id, m.type, 'loading="lazy" draggable="false"')}
           <span class="pick-num"></span>
         </div>
         <div class="pick-name">${esc(m.name)}</div>
@@ -2048,6 +2185,7 @@ async function viewPlaylists(view) {
       </div>
       <div class="row pl-summary" ${items.length ? '' : 'hidden'}>
         <span class="grow" id="pl-total"></span>
+        <button class="secondary" data-addhtml>${ic('code')} HTML-код</button>
         <button class="secondary" data-addfiles>+ Добавить файлы</button>
       </div>
       <table class="playlist">
@@ -2057,7 +2195,7 @@ async function viewPlaylists(view) {
             <td class="handle" title="Перетащите, чтобы изменить порядок">${ic('grip')}</td>
             <td class="muted num">${i + 1}</td>
             <td class="muted small" data-start></td>
-            <td class="pic">${it.type === 'image' ? `<img class="thumb clickable" data-preview src="${fileUrl(it.mediaId)}" draggable="false" title="Открыть">` : `<video class="thumb clickable" data-preview preload="metadata" muted src="${fileUrl(it.mediaId)}#t=1" title="Открыть"></video>`}</td>
+            <td class="pic">${thumb(it.mediaId, it.type, 'class="thumb clickable" data-preview draggable="false" title="Открыть"')}</td>
             <td class="name-cell">${esc(it.name)}<div class="muted small" data-len></div>${it.expiresAt ? `<div class="muted small">до ${fmtDateTime(it.expiresAt)}</div>` : ''}</td>
             <td class="dur"><input type="number" min="1" value="${it.duration ?? ''}" placeholder="${it.type === 'video' ? 'до конца' : IMAGE_DEFAULT_SEC}" data-dur></td>
             <td class="row-actions">
@@ -2069,7 +2207,7 @@ async function viewPlaylists(view) {
           </tr>`).join('')}
       </table>
       ${items.length === 0
-        ? `<div class="empty-pl"><p class="muted">В плейлисте пока нет файлов.</p><button data-addfiles>+ Добавить файлы</button></div>`
+        ? `<div class="empty-pl"><p class="muted">В плейлисте пока нет файлов.</p><div class="row" style="justify-content:center"><button data-addfiles>+ Добавить файлы</button><button class="secondary" data-addhtml>${ic('code')} HTML-код</button></div></div>`
         : '<p class="muted">Порядок меняется перетаскиванием или стрелками. Файл можно скопировать, чтобы он повторялся несколько раз за цикл.</p>'}`;
 
     let dragFrom = null;
@@ -2148,11 +2286,24 @@ async function viewPlaylists(view) {
       pl.name = $('#pl-name', editor).value;
       for (const id of r.ids) {
         const m = media.find((x) => x.id === id);
-        items.push({ mediaId: m.id, name: m.name, type: m.type, expiresAt: m.expiresAt, duration: m.type === 'image' ? r.imageDuration : null });
+        items.push({ mediaId: m.id, name: m.name, type: m.type, expiresAt: m.expiresAt, duration: m.type === 'video' ? null : r.imageDuration });
       }
       dirty = true;
       draw();
       toast(`Добавлено: ${r.ids.length}`);
+      editor.querySelector('tr[data-i]:last-child')?.scrollIntoView({ block: 'nearest' });
+    })));
+    editor.querySelectorAll('[data-addhtml]').forEach((b) => (b.onclick = safe(async () => {
+      const added = await htmlDialog();
+      if (!added) return;
+      pl.name = $('#pl-name', editor).value;
+      const m = { ...added, type: 'html', expiresAt: null, createdAt: new Date().toISOString().slice(0, 19).replace('T', ' '), folderId: null };
+      media.unshift(m); // чтобы его можно было выбрать ещё раз, не перезагружая страницу
+      allMedia.unshift(m);
+      items.push({ mediaId: m.id, name: m.name, type: 'html', expiresAt: null, duration: null });
+      dirty = true;
+      draw();
+      toast('HTML-код добавлен. Сохраните плейлист');
       editor.querySelector('tr[data-i]:last-child')?.scrollIntoView({ block: 'nearest' });
     })));
     $('#save', editor).onclick = safe(async () => {
@@ -2181,8 +2332,8 @@ async function viewPlaylists(view) {
       if (!it) return;
       $('[data-start]', tr).textContent = unknown ? '—' : fmtClock(t);
       const len = it.type === 'video' ? videoDurations.get(it.mediaId) : null;
-      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : '';
-      const d = it.duration ?? (it.type === 'image' ? IMAGE_DEFAULT_SEC : len);
+      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : it.type === 'html' ? 'HTML-код' : '';
+      const d = it.duration ?? (it.type === 'video' ? len : IMAGE_DEFAULT_SEC);
       if (d == null) unknown = true;
       else t += d;
     });

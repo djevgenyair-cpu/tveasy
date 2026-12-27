@@ -6,10 +6,11 @@ import 'package:media_kit/media_kit.dart' hide Playlist;
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'cache.dart';
+import 'html_view.dart';
 import 'models.dart';
 
 /// Проигрывает плейлист по кругу. Один экземпляр Player используется
-/// для всех видео, картинки рисуются поверх него.
+/// для всех видео, картинки и HTML рисуются поверх него.
 class PlaylistPlayer extends StatefulWidget {
   const PlaylistPlayer({super.key, required this.playlist, required this.manifest, required this.cache});
 
@@ -36,6 +37,10 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
   MediaInfo? _current;
   File? _currentFile;
   int? _customDuration;
+
+  /// Когда HTML не показался: такие элементы пропускаем и пробуем снова через [_htmlRetry].
+  DateTime? _htmlFailedAt;
+  static const _htmlRetry = Duration(minutes: 5);
 
   @override
   void initState() {
@@ -68,9 +73,11 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
   /// Элементы, файлы которых уже есть в кэше и срок действия не истёк.
   List<PlaylistItem> _playable() {
     final now = DateTime.now();
+    final failed = _htmlFailedAt;
+    final skipHtml = failed != null && now.difference(failed).abs() < _htmlRetry;
     return widget.playlist.items.where((i) {
       final m = widget.manifest.mediaById[i.mediaId];
-      return m != null && !m.isExpired(now) && widget.cache.has(m);
+      return m != null && !(m.isHtml && skipHtml) && !m.isExpired(now) && widget.cache.has(m);
     }).toList();
   }
 
@@ -116,6 +123,12 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
     }
   }
 
+  void _onHtmlFailed(Object error) {
+    debugPrint('HTML не показан: $error');
+    _htmlFailedAt = DateTime.now();
+    if (_current?.isHtml ?? false) _next();
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -138,7 +151,9 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
           Video(controller: _video, controls: NoVideoControls, fill: Colors.black),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 500),
-            child: (current != null && !current.isVideo && file != null)
+            child: (current != null && current.isHtml && file != null)
+                ? HtmlView(key: ValueKey(file.path), file: file, onFailed: _onHtmlFailed)
+                : (current != null && !current.isVideo && file != null)
                 ? Image.file(
                     file,
                     key: ValueKey(file.path),

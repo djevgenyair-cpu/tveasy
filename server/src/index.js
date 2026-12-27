@@ -13,6 +13,7 @@ import { startDiscovery } from './discovery.js';
 import { createPairing } from './pairing.js';
 import { createStorage } from './storage.js';
 import { createSheets } from './sheets.js';
+import { createHtmlWidgets } from './html-widget.js';
 import { createSubscription } from './subscription.js';
 import adminRoutes from './routes/admin.js';
 import playerRoutes from './routes/player.js';
@@ -39,6 +40,7 @@ const ctx = {
   subscription: createSubscription({ license }),
   storage: createStorage({ db, license, mediaDir: MEDIA_DIR }),
   sheets: createSheets({ db, mediaDir: MEDIA_DIR }),
+  html: createHtmlWidgets({ db, mediaDir: MEDIA_DIR }),
   pairing: createPairing({ db, serverId: auth.serverId }),
   mediaDir: MEDIA_DIR,
 };

@@ -6,6 +6,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { bearer, loginError, passwordError } from '../auth.js';
 import { tx } from '../db.js';
+import { HTML_MIME, MAX_CODE, mediaType } from '../html-widget.js';
 import { menuTemplate } from '../menu-template.js';
 import { nowIso, removeExpired } from '../expiry.js';
 import { PORTAL_CODE_LENGTH, normalizePublicUrl } from '../pairing.js';
@@ -33,7 +34,7 @@ const norm = (s) => String(s ?? '').trim().toLocaleLowerCase('ru');
 const nameTaken = (rows, name, exceptId = null) => rows.some((r) => r.id !== exceptId && norm(r.name) === norm(name));
 
 export default async function adminRoutes(app, { ctx }) {
-  const { db, auth, license, excess, subscription, pairing, storage, sheets, mediaDir } = ctx;
+  const { db, auth, license, excess, subscription, pairing, storage, sheets, html, mediaDir } = ctx;
   const pairedCount = () => db.prepare('SELECT count(*) AS n FROM displays WHERE paired = 1').get().n;
   const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s ?? '').trim());
 
@@ -356,7 +357,7 @@ export default async function adminRoutes(app, { ctx }) {
     const now = nowIso();
     const menus = sheets.list();
     return db
-      .prepare('SELECT id, name, type, mime, size, created_at AS createdAt, expires_at AS expiresAt, folder_id AS folderId FROM media ORDER BY id DESC')
+      .prepare(`SELECT id, name, ${mediaType()} AS type, mime, size, created_at AS createdAt, expires_at AS expiresAt, folder_id AS folderId FROM media ORDER BY id DESC`)
       .all()
       .map((m) => ({ ...m, expired: m.expiresAt != null && m.expiresAt <= now, sheet: menus.get(m.id) ?? null }));
   });
@@ -377,7 +378,7 @@ export default async function adminRoutes(app, { ctx }) {
     return reply.send(file);
   });
 
-  const sheetName = (v, exceptId = null) => {
+  const libraryName = (v, exceptId = null) => {
     const name = String(v ?? '').trim();
     if (!name) throw bad('Введите имя');
     if (name.length > 200 || /[\\/\u0000-\u001f]/.test(name)) throw bad('Недопустимое имя');
@@ -389,28 +390,61 @@ export default async function adminRoutes(app, { ctx }) {
     const shortage = storage.shortage(1);
     if (shortage) throw storageError(shortage);
     const mediaId = await sheets
-      .create(body, { name: sheetName(body.name), folderId: mediaFolders.check(body.folderId) })
+      .create(body, { name: libraryName(body.name), folderId: mediaFolders.check(body.folderId) })
       .catch((e) => { throw sheetError(e); });
     return { id: mediaId };
   });
   app.put('/sheets/:id', async (req) => {
     if (!sheets.has(id(req))) throw notFound();
-    const name = sheetName(req.body?.name, id(req));
+    const name = libraryName(req.body?.name, id(req));
     await sheets.update(id(req), req.body, name).catch((e) => { throw sheetError(e); });
+    return { ok: true };
+  });
+
+  // ---------- HTML-код ----------
+  // Тело: { code, background, zoom, center, name?, folderId? }. В списке медиа такой элемент приходит с type = html.
+  const HTML_BODY = { bodyLimit: 4 * MAX_CODE }; // в JSON код занимает больше места, точный размер проверяет html-widget.js
+  const html400 = (fn) => {
+    try {
+      return fn();
+    } catch (e) {
+      throw e.html ? bad(e.message) : e;
+    }
+  };
+  /** Готовая страница, ничего не сохраняя. Админка показывает её в окне без доступа к самой админке. */
+  app.post('/html/preview', HTML_BODY, async (req) => ({ page: html400(() => html.preview(req.body)) }));
+  app.get('/html/old-screens', async () => html.oldScreens());
+  app.get('/html/:id', async (req) => html.get(id(req)) ?? Promise.reject(notFound()));
+  const htmlStorage = (body, had) => {
+    const shortage = storage.shortage(Math.max(0, html400(() => html.size(body)) - had));
+    if (shortage) throw storageError(shortage);
+  };
+  app.post('/html', HTML_BODY, async (req) => {
+    htmlStorage(req.body, 0);
+    const name = libraryName(req.body.name);
+    const folderId = mediaFolders.check(req.body.folderId);
+    return { id: html400(() => html.create(req.body, { name, folderId })) };
+  });
+  app.put('/html/:id', HTML_BODY, async (req) => {
+    if (!html.has(id(req))) throw notFound();
+    htmlStorage(req.body, db.prepare('SELECT size FROM media WHERE id = ?').get(id(req)).size);
+    const name = libraryName(req.body.name, id(req));
+    html400(() => html.update(id(req), req.body, name));
     return { ok: true };
   });
 
   // Частичное обновление: { name?, expiresAt?, folderId? }. Истёкший файл сразу убирается из плейлистов.
   app.put('/media/:id', async (req) => {
-    const m = db.prepare('SELECT id, name FROM media WHERE id = ?').get(id(req));
+    const m = db.prepare('SELECT id, name, mime FROM media WHERE id = ?').get(id(req));
     if (!m) throw notFound();
     const body = req.body || {};
     if ('name' in body) {
       const name = String(body.name ?? '').trim();
-      const ext = sheets.has(m.id) ? '' : path.extname(m.name);
+      const free = m.mime === HTML_MIME || sheets.has(m.id); // у меню и HTML-кода имя без расширения
+      const ext = free ? '' : path.extname(m.name);
       if (!name || name === ext) throw bad('Введите имя');
       if (name.length > 200 || /[\\/\u0000-\u001f]/.test(name)) throw bad('Недопустимое имя файла');
-      if (!sheets.has(m.id) && path.extname(name).toLowerCase() !== ext.toLowerCase()) throw bad(`Расширение должно остаться ${ext || '(без расширения)'}`);
+      if (!free && path.extname(name).toLowerCase() !== ext.toLowerCase()) throw bad(`Расширение должно остаться ${ext || '(без расширения)'}`);
       if (nameTaken(db.prepare('SELECT id, name FROM media').all(), name, m.id)) {
         throw new HttpError(409, `Файл «${name}» уже есть в библиотеке`);
       }
@@ -510,9 +544,11 @@ export default async function adminRoutes(app, { ctx }) {
 
   app.get('/media/:id/file', async (req, reply) => {
     // У меню из таблицы файл свой на каждый день: ?day=1…7, без day — сегодняшний или ближайший.
-    const m = sheets.file(id(req), Number(req.query.day)) ?? db.prepare('SELECT name, filename FROM media WHERE id = ?').get(id(req));
+    const m = sheets.file(id(req), Number(req.query.day)) ?? db.prepare('SELECT name, filename, mime FROM media WHERE id = ?').get(id(req));
     if (!m) throw notFound();
-    if (req.query.download) reply.header('content-disposition', attachment(safeNames([m.name])[0])); // ?download=1 — сохранить под именем из библиотеки
+    // HTML-код только скачивается: открытый с адреса админки, он получил бы к ней доступ.
+    if (m.mime === HTML_MIME) m.name += '.html';
+    if (req.query.download || m.mime === HTML_MIME) reply.header('content-disposition', attachment(safeNames([m.name])[0])); // ?download=1 — сохранить под именем из библиотеки
     return reply.sendFile(m.filename, mediaDir);
   });
 
@@ -521,8 +557,8 @@ export default async function adminRoutes(app, { ctx }) {
   const zips = new Map(); // key → { ids, until }
   const ZIP_TTL = 10 * 60_000;
   const zipEntries = (ids) => {
-    const get = db.prepare('SELECT name, filename, created_at AS createdAt FROM media WHERE id = ?');
-    const rows = ids.map((i) => sheets.file(i) ?? get.get(i)).filter(Boolean).flatMap((m) => {
+    const get = db.prepare("SELECT CASE WHEN mime = ? THEN name || '.html' ELSE name END AS name, filename, created_at AS createdAt FROM media WHERE id = ?");
+    const rows = ids.map((i) => sheets.file(i) ?? get.get(HTML_MIME, i)).filter(Boolean).flatMap((m) => {
       const file = path.join(mediaDir, m.filename);
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       return stat ? [{ name: m.name, path: file, size: stat.size, date: new Date(`${m.createdAt.replace(' ', 'T')}Z`) }] : [];
@@ -604,7 +640,7 @@ export default async function adminRoutes(app, { ctx }) {
     if (!p) throw notFound();
     const items = db
       .prepare(
-        `SELECT i.media_id AS mediaId, i.duration, m.name, m.type, m.expires_at AS expiresAt
+        `SELECT i.media_id AS mediaId, i.duration, m.name, ${mediaType('m')} AS type, m.expires_at AS expiresAt
          FROM playlist_items i JOIN media m ON m.id = i.media_id
          WHERE i.playlist_id = ? ORDER BY i.position`,
       )

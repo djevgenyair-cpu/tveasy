@@ -109,6 +109,16 @@ export function openDb(file) {
       sha256   TEXT NOT NULL,
       PRIMARY KEY (media_id, day)
     );
+
+    -- Свой HTML-код: запись в media с mime = text/html, файл — готовая страница, см. html-widget.js.
+    CREATE TABLE IF NOT EXISTS html_widgets (
+      media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      code         TEXT NOT NULL,
+      background   TEXT NOT NULL DEFAULT '#000000',
+      zoom         INTEGER NOT NULL DEFAULT 100,  -- масштаб, %
+      center       INTEGER NOT NULL DEFAULT 0,    -- 1 — фрагмент стоит по центру экрана
+      page_version INTEGER NOT NULL
+    );
   `);
 
   // Миграции для баз, созданных предыдущими версиями.
@@ -136,6 +146,10 @@ export function openDb(file) {
   if (!displayCols.includes('muted')) {
     // 1 — плеер играет видео без звука.
     db.exec('ALTER TABLE displays ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!displayCols.includes('features')) {
+    // Что плеер умеет показывать кроме картинок и видео: см. player-support.js.
+    db.exec('ALTER TABLE displays ADD COLUMN features TEXT');
   }
   if (!displayCols.includes('frozen_manifest')) {
     // Последний манифест экрана, на который не хватает лицензий: см. excess.js.

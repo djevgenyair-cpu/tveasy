@@ -18,7 +18,7 @@ class MediaInfo {
       );
 
   final int id;
-  final String type; // image | video
+  final String type; // image | video | html
   final int size;
   final String sha256;
   final String ext;
@@ -27,6 +27,7 @@ class MediaInfo {
   final DateTime? expiresAt;
 
   bool get isVideo => type == 'video';
+  bool get isHtml => type == 'html';
   bool isExpired(DateTime now) => expiresAt != null && !now.isBefore(expiresAt!);
 }
 

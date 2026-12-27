@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { removeExpired } from './expiry.js';
+import { mediaType } from './html-widget.js';
+import { onlySupported } from './player-support.js';
 import { splitByDays } from './sheets.js';
 
 /**
@@ -28,16 +30,18 @@ export function buildManifest(db, display) {
     return { id: p.id, name: p.name, items: getItems.all(id).map((i) => ({ ...i })) };
   });
   // Плейлисты с меню из таблицы превращаются в отдельные плейлисты на каждый день недели.
-  const { playlists, schedules, sheetMedia } = splitByDays(db, source, rules);
+  const byDays = splitByDays(db, source, rules);
+  const { sheetMedia } = byDays;
 
-  const mediaIds = [...new Set(playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
-  const getMedia = db.prepare('SELECT id, type, size, sha256, filename, expires_at FROM media WHERE id = ?');
-  const media = mediaIds.map((id) => {
+  const mediaIds = [...new Set(byDays.playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
+  const getMedia = db.prepare(`SELECT id, ${mediaType()} AS type, size, sha256, filename, expires_at FROM media WHERE id = ?`);
+  const allMedia = mediaIds.map((id) => {
     if (sheetMedia.has(id)) return sheetMedia.get(id);
     const m = getMedia.get(id);
     // expiresAt передаём плееру: он перестанет показывать файл вовремя даже без связи.
     return { id: m.id, type: m.type, size: m.size, sha256: m.sha256, ext: path.extname(m.filename), expiresAt: m.expires_at };
   });
+  const { playlists, schedules, media } = onlySupported({ ...byDays, media: allMedia }, display.features);
 
   const schedule = schedules.map((s) => ({
     playlistId: s.playlist_id,

@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+/// Что плеер показывает кроме картинок и видео (типы через пробел). Без этого сервер такие элементы не пришлёт.
+const playerFeatures = 'html';
+
 const appVersion = '0.11.0';
 
 class ApiException implements Exception {
@@ -28,6 +31,7 @@ class Api {
         if (token != null) 'Authorization': 'Bearer $token',
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
+        'X-Player-Features': playerFeatures,
       };
 
   Map<String, dynamic> _decode(http.Response r) {
