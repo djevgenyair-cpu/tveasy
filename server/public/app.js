@@ -457,7 +457,7 @@ async function htmlDialog({ m = null, folderId = null, withDuration = false } = 
           <button type="button" class="secondary" data-side="1" aria-pressed="false">Вертикальный</button>
         </div>
         <div data-view><p class="muted">Вставьте код, и здесь появится экран.</p></div>
-        <p class="muted small">Звук на экране выключен. Часть сайтов (например, YouTube) не открывается в этом окне, но работает на экране.</p>
+        <p class="muted small">Звук на экране выключен. Содержимое некоторых сайтов в этом окне может не открыться: проверьте его на самом экране.</p>
       </div>
     </div>
     ${old.length ? `<p class="sheet-old">Плеер на этих экранах нужно обновить, иначе они пропустят HTML-код: ${esc(old.slice(0, 5).join(', '))}${old.length > 5 ? ` и ещё ${old.length - 5}` : ''}.</p>` : ''}
