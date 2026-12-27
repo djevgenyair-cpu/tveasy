@@ -58,7 +58,15 @@ cp "$HERE/docker-compose.https.yml" "$HERE/Caddyfile" "$VPS/"
 sed -n '/^demo\./,/^}/p' "$HERE/Caddyfile" | sed 's/demo/romashka/g' >> "$VPS/Caddyfile"
 sed -i 's/^\treverse_proxy \(demo\|romashka\):/\ttls internal\n&/' "$VPS/Caddyfile" # в проверке сертификаты свои, а не Let's Encrypt
 printf 'BIND=127.0.0.1\nCOMPOSE_FILE=docker-compose.yml:docker-compose.https.yml\n' > "$VPS/.env"
-cd "$VPS"; docker compose up -d
+cd "$VPS"
+# На раннерах GitHub порт 443 изредка занят. Показываем, кем, ждём и пробуем ещё раз; второй отказ — ошибка.
+if ! docker compose up -d; then
+  echo '::warning::облачные серверы не запустились с первого раза, порты 80 и 443:'
+  PORTS='( sport = :80 or sport = :443 )'
+  sudo -n ss -tanp "$PORTS" 2>/dev/null || ss -tanp "$PORTS" || true
+  sleep 15
+  docker compose up -d || fail 'облачные серверы не запускаются'
+fi
 R=(--resolve romashka.tveasy.ru:443:127.0.0.1)
 wait_for "${R[@]}" https://romashka.tveasy.ru/
 [ "$(id "${R[@]}" https://romashka.tveasy.ru/api/player/hello)" = "$ROMASHKA" ] || fail 'после переноса изменился номер сервера'
