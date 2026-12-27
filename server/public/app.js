@@ -309,6 +309,10 @@ function sheetDialog({ m = null, folderId = null } = {}) {
       <div class="sheet-fields">
         <label class="fld"><span>Ссылка на таблицу</span><input name="url" type="url" required autocomplete="off" placeholder="https://docs.google.com/spreadsheets/…" value="${esc(s.url)}"></label>
         <p class="muted small">В таблице откройте «Настройки доступа» и выберите «Все, у кого есть ссылка» — «Читатель».</p>
+        <div class="sheet-tpl">
+          <button type="button" class="secondary" data-tpl>${ic('download')} Скачать шаблон</button>
+          <p class="muted small">Нет таблицы? Создайте новую в Google Таблицах, выберите «Файл» → «Импортировать» и загрузите шаблон.</p>
+        </div>
         <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(m?.name ?? 'Бизнес-ланч')}"></label>
         <label class="fld"><span>Заголовок на экране</span><input name="title" maxlength="60" autocomplete="off" value="${esc(s.title)}"></label>
         <label class="fld"><span>Подпись под днём недели</span><input name="note" maxlength="120" autocomplete="off" placeholder="Например: 450 ₽, с 12:00 до 16:00" value="${esc(s.note)}"></label>
@@ -372,6 +376,7 @@ function sheetDialog({ m = null, folderId = null } = {}) {
         btn.disabled = false;
       }
     };
+    $('[data-tpl]', dlg).onclick = () => startDownload(`/api/admin/sheets/template?t=${encodeURIComponent(token)}`);
     $('[data-cancel]', dlg).onclick = () => dlg.close();
     dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
     dlg.showModal();
