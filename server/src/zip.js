@@ -58,13 +58,16 @@ function endRecords(count, dirSize, dirOffset) {
   ]);
 }
 
-async function fileCrc(file) {
+/** Содержимое: готовое (data) или файл с диска (path). */
+const read = (f, highWaterMark) => (f.data ? [f.data] : fs.createReadStream(f.path, { highWaterMark }));
+
+async function fileCrc(f) {
   let crc = 0;
-  for await (const chunk of fs.createReadStream(file, { highWaterMark: 1 << 20 })) crc = zlib.crc32(chunk, crc);
+  for await (const chunk of read(f, 1 << 20)) crc = zlib.crc32(chunk, crc);
   return crc;
 }
 
-/** entries: [{ name, path, size, date }]. Возвращает точный размер архива и генератор его содержимого. */
+/** entries: [{ name, path | data, size, date }]. Возвращает точный размер архива и генератор его содержимого. */
 export function createZip(entries) {
   const files = entries.map((e) => ({ ...e, nameBytes: Buffer.from(e.name, 'utf8') }));
   let offset = 0;
@@ -79,12 +82,12 @@ export function createZip(entries) {
     const dir = [];
     let pos = 0;
     for (const f of files) {
-      const crc = await fileCrc(f.path);
+      const crc = await fileCrc(f);
       const head = localHeader(f, crc);
       dir.push(centralHeader(f, crc, pos));
       yield head;
       let sent = 0;
-      for await (const chunk of fs.createReadStream(f.path, { highWaterMark: 1 << 18 })) {
+      for await (const chunk of read(f, 1 << 18)) {
         sent += chunk.length;
         yield chunk;
       }
