@@ -785,3 +785,20 @@ dialog#ask.wide { width: min(92vw, 620px); }
   dialog { padding: 20px 18px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+/* ============ Меню из Google Таблицы ============ */
+dialog#sheet-dlg { width: min(94vw, 1040px); }
+.sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
+.sheet-fields { display: grid; gap: 14px; align-content: start; }
+.sheet-fields p { margin: -6px 0 0; }
+.sheet-two { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
+.sheet-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; }
+.sheet-check input { flex: none; margin-top: 3px; }
+.sheet-view { min-width: 0; min-height: 260px; padding: 14px; border-radius: 14px; background: var(--surface-2); transition: opacity .15s; }
+.sheet-view.loading { opacity: .55; }
+.sheet-view img { display: block; max-width: 100%; max-height: 56vh; margin: 0 auto; border-radius: 8px; }
+.sheet-old { margin: 10px 0 0; color: var(--warn); font-size: 13.5px; }
+.name-cell .sheet-old { margin: 2px 0 0; }
+.day-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.day-tabs button.secondary[aria-pressed="true"], .day-tabs button.secondary[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+@media (max-width: 760px) { .sheet-cols { grid-template-columns: minmax(0, 1fr); } }

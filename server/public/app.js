@@ -116,6 +116,7 @@ const ICONS = {
   up: '<path d="M12 19V5.5m-5.5 5.5L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5v13.5m-5.5-5.5 5.5 5.5 5.5-5.5"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 5v8A1.5 1.5 0 0 0 6 14.5h-.5"/>',
+  table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
   close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="2.6"/>',
@@ -260,20 +261,122 @@ function openPreview(m) {
       ? `<video src="${fileUrl(m.id)}" controls autoplay></video>`
       : `<img src="${fileUrl(m.id)}" alt="">`;
   const meta = [
-    m.type === 'video' ? 'видео' : 'картинка',
-    m.size != null ? fmtSize(m.size) : null,
+    m.sheet ? 'меню из Google Таблицы' : m.type === 'video' ? 'видео' : 'картинка',
+    m.size != null && !m.sheet ? fmtSize(m.size) : null,
     m.createdAt ? `добавлен ${fmtDateTime(fromSqlUtc(m.createdAt))}` : null,
     m.expiresAt ? `${m.expired ? 'срок истёк' : 'показывать до'} ${fmtDateTime(m.expiresAt)}` : null,
   ].filter(Boolean);
   $('#preview-meta').textContent = meta.join(' · ');
   const img = $('#preview-body img');
   if (img) img.onload = () => ($('#preview-meta').textContent = `${meta.join(' · ')} · ${img.naturalWidth}×${img.naturalHeight}`);
+  if (m.sheet) {
+    $('#preview-body').insertAdjacentHTML('afterbegin', dayTabs(m.sheet.days, m.sheet.today));
+    bindDayTabs($('#preview-body'), (day) => (img.src = `${fileUrl(m.id)}&day=${day}`));
+  }
   const vid = $('#preview-body video');
   if (vid) vid.onloadedmetadata = () => ($('#preview-meta').textContent = `${meta.join(' · ')} · ${vid.videoWidth}×${vid.videoHeight}, ${Math.round(vid.duration)} с`);
   dlg.onclose = () => ($('#preview-body').innerHTML = ''); // остановить видео
   $('#preview-close').onclick = () => dlg.close();
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); }; // клик по фону
   dlg.showModal();
+}
+
+// ---------------- Меню из Google Таблицы ----------------
+const dayTabs = (days, current) => `<div class="day-tabs" role="group" aria-label="День недели">${days
+  .map((d) => `<button type="button" class="secondary" data-day="${d}" aria-pressed="${d === current}">${DAY_NAMES[d]}</button>`).join('')}</div>`;
+function bindDayTabs(root, onDay) {
+  root.querySelectorAll('[data-day]').forEach((b) => (b.onclick = () => {
+    root.querySelectorAll('[data-day]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    onDay(Number(b.dataset.day));
+  }));
+}
+
+/** Строка под именем в «Медиа»: дни, обновление и что не так. */
+function sheetNote(s) {
+  return `<div class="muted small">меню из Google Таблицы · ${s.days.map((d) => DAY_NAMES[d]).join(', ')} · проверено ${fmtDateTime(s.checkedAt)}</div>
+    ${s.error ? `<div class="expired-note">${esc(s.error)}. На экранах последнее загруженное меню.</div>` : ''}
+    ${s.old ? `<div class="sheet-old">В таблице даты прошлой недели (${esc(s.week)}). ${s.hideOld ? 'Меню скрыто, пока их не обновят.' : 'Меню показывается по дням недели.'}</div>` : ''}`;
+}
+
+/** Окно подключения таблицы или правки меню m. Возвращает true, если сохранили. */
+function sheetDialog({ m = null, folderId = null } = {}) {
+  const dlg = $('#sheet-dlg');
+  const s = m?.sheet ?? { url: '', title: 'Бизнес-ланч', note: '', orientation: 'landscape', theme: 'dark', hideOld: false };
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  dlg.innerHTML = `<form class="sheet-form">
+    <h3>${m ? 'Меню из Google Таблицы' : 'Добавить меню из Google Таблицы'}</h3>
+    <div class="sheet-cols">
+      <div class="sheet-fields">
+        <label class="fld"><span>Ссылка на таблицу</span><input name="url" type="url" required autocomplete="off" placeholder="https://docs.google.com/spreadsheets/…" value="${esc(s.url)}"></label>
+        <p class="muted small">В таблице откройте «Настройки доступа» и выберите «Все, у кого есть ссылка» — «Читатель».</p>
+        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(m?.name ?? 'Бизнес-ланч')}"></label>
+        <label class="fld"><span>Заголовок на экране</span><input name="title" maxlength="60" autocomplete="off" value="${esc(s.title)}"></label>
+        <label class="fld"><span>Подпись под днём недели</span><input name="note" maxlength="120" autocomplete="off" placeholder="Например: 450 ₽, с 12:00 до 16:00" value="${esc(s.note)}"></label>
+        <div class="sheet-two">
+          <label class="fld"><span>Экран</span><select name="orientation">${opt('landscape', 'Горизонтальный', s.orientation)}${opt('portrait', 'Вертикальный', s.orientation)}</select></label>
+          <label class="fld"><span>Оформление</span><select name="theme">${opt('dark', 'Тёмное', s.theme)}${opt('light', 'Светлое', s.theme)}</select></label>
+        </div>
+        <label class="sheet-check"><input type="checkbox" name="hideOld" ${s.hideOld ? 'checked' : ''}><span>Не показывать меню, если даты недели в таблице уже прошли</span></label>
+      </div>
+      <div class="sheet-view" data-view aria-live="polite"><p class="muted">Вставьте ссылку, и здесь появится меню.</p></div>
+    </div>
+    <p class="error" data-err role="alert"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="secondary" data-cancel>Отмена</button>
+      <button data-save>${m ? 'Сохранить' : 'Добавить'}</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  const box = $('[data-view]', dlg);
+  const err = $('[data-err]', dlg);
+  const body = () => ({ ...Object.fromEntries(new FormData(form)), hideOld: form.hideOld.checked });
+  let day = null;
+  let run = 0;
+  let timer = null;
+  const show = async () => {
+    const n = ++run;
+    if (!form.url.value.trim()) return;
+    box.classList.add('loading');
+    try {
+      const p = await api('/sheets/preview', { method: 'POST', body: { ...body(), day } });
+      if (n !== run) return;
+      err.textContent = '';
+      box.innerHTML = `${dayTabs(p.days, p.day)}<img src="${p.image}" alt="Меню на выбранный день">
+        ${p.old ? `<p class="sheet-old">В таблице даты прошлой недели (${esc(p.week)}).</p>` : ''}`;
+      bindDayTabs(box, (d) => { day = d; show(); });
+    } catch (e) {
+      if (n !== run) return;
+      box.innerHTML = '<p class="muted">Меню появится здесь, когда таблица откроется.</p>';
+      err.textContent = e.message;
+    } finally {
+      if (n === run) box.classList.remove('loading');
+    }
+  };
+  form.oninput = (e) => {
+    if (['name', 'hideOld'].includes(e.target.name)) return;
+    clearTimeout(timer);
+    timer = setTimeout(show, 500);
+  };
+  return new Promise((resolve) => {
+    let saved = false;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('[data-save]', dlg);
+      btn.disabled = true;
+      try {
+        await api(m ? `/sheets/${m.id}` : '/sheets', { method: m ? 'PUT' : 'POST', body: { ...body(), folderId } });
+        saved = true;
+        dlg.close();
+      } catch (ex) {
+        err.textContent = ex.message;
+        btn.disabled = false;
+      }
+    };
+    $('[data-cancel]', dlg).onclick = () => dlg.close();
+    dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
+    dlg.showModal();
+    show();
+  });
 }
 
 // ---------------- Несохранённые изменения ----------------
@@ -1130,9 +1233,9 @@ async function viewMedia(view) {
                 <td class="name-cell">
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     <button class="link file-name" data-preview title="Открыть">${esc(m.name)}</button>
-                    <button class="link" data-rename title="Переименовать">${ic('edit')}</button>
+                    <button class="link" data-rename title="${m.sheet ? 'Изменить меню' : 'Переименовать'}">${ic('edit')}</button>
                   </div>
-                  <div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>
+                  ${m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
                   ${m.folderId != null && m.folderId !== curFolder?.id && mediaFolder !== 'none' ? `<div class="folder-tag">${ic('folder')}${esc(tree.path(m.folderId))}</div>` : ''}
                   ${m.expired ? '<div class="expired-note">срок действия истёк</div>' : ''}
                 </td>
@@ -1235,7 +1338,13 @@ async function viewMedia(view) {
   if (uploadReport) { upPaintTotal(upBox, uploadReport, { final: true }); bindHide(); }
   const newEntries = (files) => files.map((f) => ({ file: f, name: f.name, status: 'wait', progress: 0, note: '' }));
   pageActions(`<input type="file" id="files" multiple accept="image/*,video/*" hidden>
+    <button class="secondary" id="add-sheet" title="Меню на каждый день недели из вашей таблицы">${ic('table')} Google Таблица</button>
     <button id="upload" title="${esc(curFolder ? `В папку «${tree.path(curFolder.id)}»` : 'В библиотеку, без папки')}">${ic('upload')} Загрузить файлы</button>`);
+  $('#add-sheet').onclick = safe(async () => {
+    if (!(await sheetDialog({ folderId: curFolder?.id ?? null }))) return;
+    toast('Меню добавлено. Теперь добавьте его в плейлист');
+    route();
+  });
   const picker = $('#files');
   $('#upload').onclick = () => (uploadingNow ? toast('Дождитесь конца загрузки') : picker.click());
   picker.onchange = () => {
@@ -1452,7 +1561,9 @@ async function viewMedia(view) {
       await setExpiry(m.id, date ? date.toISOString() : null);
     });
     tr.querySelectorAll('[data-preview]').forEach((el) => (el.onclick = () => openPreview(m)));
-    $('[data-rename]', tr).onclick = () => startRename(tr, m);
+    $('[data-rename]', tr).onclick = m.sheet
+      ? safe(async () => { if (await sheetDialog({ m })) { toast('Меню сохранено'); route(); } })
+      : () => startRename(tr, m);
     // Перетаскивание в папку слева — за любое место строки. Если строка отмечена, едут все отмеченные.
     tr.draggable = true;
     tr.ondragstart = (e) => {
@@ -1613,7 +1724,7 @@ function pickMedia({ media, folders, title }) {
   const visible = () => media.filter((m) =>
     (pickerFolder === 'all' || (pickerFolder === 'none' ? m.folderId == null : pickerIds.has(m.folderId))) &&
     (!search || m.name.toLocaleLowerCase('ru').includes(search))).sort(MEDIA_SORTS[pickerSort].cmp);
-  const lenLabel = (m) => (m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
+  const lenLabel = (m) => (m.sheet ? 'меню из таблицы' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
   const summary = () => {
     const n = selected.length;
     let total = 0, unknown = false;

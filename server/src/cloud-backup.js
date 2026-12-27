@@ -51,7 +51,9 @@ export function backupClient(src, dest) {
   let missing = 0;
   let files = 0;
   try {
-    for (const { filename } of copy.prepare('SELECT filename FROM media').all()) {
+    // У меню из Google Таблицы свой файл на каждый день; на сервере прежней версии такой таблицы в базе ещё нет.
+    const menus = copy.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sheet_days'").get();
+    for (const { filename } of copy.prepare(`SELECT filename FROM media${menus ? ' UNION SELECT filename FROM sheet_days' : ''}`).all()) {
       try {
         linkOrCopy(path.join(src, 'media', filename), path.join(tmp, 'media', filename));
         files++;
