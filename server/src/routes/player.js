@@ -1,5 +1,6 @@
 import { bearer } from '../auth.js';
 import { buildManifest } from '../manifest.js';
+import { sheetFile } from '../sheets.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // без 0/O, 1/I/L
 
@@ -68,7 +69,7 @@ export default async function playerRoutes(app, { ctx }) {
     const d = device(req, reply);
     if (!d) return reply;
     if (!d.paired) return reply.code(403).send({ error: 'not paired' });
-    const m = db.prepare('SELECT filename FROM media WHERE id = ?').get(Number(req.params.id));
+    const m = sheetFile(db, Number(req.params.id)) ?? db.prepare('SELECT filename FROM media WHERE id = ?').get(Number(req.params.id));
     if (!m) return reply.code(404).send({ error: 'not found' });
     return reply.sendFile(m.filename, mediaDir);
   });

@@ -85,6 +85,30 @@ export function openDb(file) {
       display_id  INTEGER REFERENCES displays(id) ON DELETE CASCADE,
       expires_at  TEXT NOT NULL
     );
+
+    -- Меню из Google Таблицы: запись в media (type = image) и готовая картинка на каждый день, см. sheets.js.
+    CREATE TABLE IF NOT EXISTS sheets (
+      media_id    INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      url         TEXT NOT NULL,
+      title       TEXT NOT NULL DEFAULT '',
+      note        TEXT NOT NULL DEFAULT '',
+      orientation TEXT NOT NULL DEFAULT 'landscape',
+      theme       TEXT NOT NULL DEFAULT 'dark',
+      hide_old    INTEGER NOT NULL DEFAULT 0,  -- 1 — не показывать, когда неделя из таблицы прошла
+      week        TEXT,                        -- даты недели, как в таблице
+      until       TEXT,                        -- конец этой недели (ISO 8601, UTC)
+      content     TEXT,                        -- отпечаток меню и оформления: картинки рисуются, только когда он меняется
+      checked_at  TEXT,                        -- последнее успешное чтение таблицы
+      error       TEXT
+    );
+    CREATE TABLE IF NOT EXISTS sheet_days (
+      media_id INTEGER NOT NULL REFERENCES sheets(media_id) ON DELETE CASCADE,
+      day      INTEGER NOT NULL,               -- 1 = пн … 7 = вс
+      filename TEXT NOT NULL,
+      size     INTEGER NOT NULL,
+      sha256   TEXT NOT NULL,
+      PRIMARY KEY (media_id, day)
+    );
   `);
 
   // Миграции для баз, созданных предыдущими версиями.

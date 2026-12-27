@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { removeExpired } from './expiry.js';
+import { splitByDays } from './sheets.js';
 
 /**
  * Манифест для плеера: все плейлисты из расписания группы экрана,
@@ -11,25 +12,28 @@ export function buildManifest(db, display) {
   removeExpired(db);
   // Плейлист, назначенный самому экрану, играет всегда и заменяет расписание группы.
   const ownPlaylist = display.playlist_id ? db.prepare('SELECT 1 FROM playlists WHERE id = ?').get(display.playlist_id) : null;
-  const schedules = ownPlaylist
+  const rules = ownPlaylist
     ? [{ playlist_id: display.playlist_id, days: '1234567', start_time: '00:00', end_time: '24:00', priority: 0 }]
     : display.group_id
       ? db.prepare('SELECT * FROM schedules WHERE group_id = ? ORDER BY id').all(display.group_id)
       : [];
 
-  const playlistIds = [...new Set(schedules.map((s) => s.playlist_id))];
+  const playlistIds = [...new Set(rules.map((s) => s.playlist_id))];
   const getPlaylist = db.prepare('SELECT id, name FROM playlists WHERE id = ?');
   const getItems = db.prepare(
     'SELECT media_id AS mediaId, duration FROM playlist_items WHERE playlist_id = ? ORDER BY position',
   );
-  const playlists = playlistIds.map((id) => {
+  const source = playlistIds.map((id) => {
     const p = getPlaylist.get(id);
     return { id: p.id, name: p.name, items: getItems.all(id).map((i) => ({ ...i })) };
   });
+  // Плейлисты с меню из таблицы превращаются в отдельные плейлисты на каждый день недели.
+  const { playlists, schedules, sheetMedia } = splitByDays(db, source, rules);
 
   const mediaIds = [...new Set(playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
   const getMedia = db.prepare('SELECT id, type, size, sha256, filename, expires_at FROM media WHERE id = ?');
   const media = mediaIds.map((id) => {
+    if (sheetMedia.has(id)) return sheetMedia.get(id);
     const m = getMedia.get(id);
     // expiresAt передаём плееру: он перестанет показывать файл вовремя даже без связи.
     return { id: m.id, type: m.type, size: m.size, sha256: m.sha256, ext: path.extname(m.filename), expiresAt: m.expires_at };
