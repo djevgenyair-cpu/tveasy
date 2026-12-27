@@ -116,6 +116,7 @@ const ICONS = {
   up: '<path d="M12 19V5.5m-5.5 5.5L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5v13.5m-5.5-5.5 5.5 5.5 5.5-5.5"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 5v8A1.5 1.5 0 0 0 6 14.5h-.5"/>',
+  weather: '<circle cx="9" cy="8" r="3"/><path d="M9 2v1M3 8h1M4.8 3.8l.7.7M13.2 3.8l-.7.7M8 20h9a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 8 13.5 3.3 3.3 0 0 0 8 20Z"/>',
   table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
   close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -259,10 +260,11 @@ function openPreview(m) {
   $('#preview-body').innerHTML =
     m.type === 'video'
       ? `<video src="${fileUrl(m.id)}" controls autoplay></video>`
+      : m.widget ? '<canvas class="w-view" width="1280" height="720"></canvas>'
       : `<img src="${fileUrl(m.id)}" alt="">`;
   const meta = [
-    m.sheet ? 'меню из Google Таблицы' : m.type === 'video' ? 'видео' : 'картинка',
-    m.size != null && !m.sheet ? fmtSize(m.size) : null,
+    m.widget ? 'виджет' : m.sheet ? 'меню из Google Таблицы' : m.type === 'video' ? 'видео' : 'картинка',
+    m.size != null && !m.sheet && !m.widget ? fmtSize(m.size) : null,
     m.createdAt ? `добавлен ${fmtDateTime(fromSqlUtc(m.createdAt))}` : null,
     m.expiresAt ? `${m.expired ? 'срок истёк' : 'показывать до'} ${fmtDateTime(m.expiresAt)}` : null,
   ].filter(Boolean);
@@ -272,6 +274,11 @@ function openPreview(m) {
   if (m.sheet) {
     $('#preview-body').insertAdjacentHTML('afterbegin', dayTabs(m.sheet.days, m.sheet.today));
     bindDayTabs($('#preview-body'), (day) => (img.src = `${fileUrl(m.id)}&day=${day}`));
+  }
+  if (m.widget) {
+    let weather = null;
+    if (m.widget.city) api(`/widgets/weather?city=${m.widget.city.id}`).then((r) => (weather = r)).catch(() => {});
+    playWidget($('#preview-body canvas'), () => ({ ...m.widget, city: m.widget.city?.name ?? '', offset: weather?.offset, weather: m.widget.weather ? weather : null }));
   }
   const vid = $('#preview-body video');
   if (vid) vid.onloadedmetadata = () => ($('#preview-meta').textContent = `${meta.join(' · ')} · ${vid.videoWidth}×${vid.videoHeight}, ${Math.round(vid.duration)} с`);
@@ -381,6 +388,191 @@ function sheetDialog({ m = null, folderId = null } = {}) {
     dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
     dlg.showModal();
     show();
+  });
+}
+
+// ---------------- Виджет «Часы и погода» ----------------
+/** Рисует виджет в canvas, пока тот на странице. get() → настройки и погода для TveasyWidget.draw. */
+function playWidget(canvas, get) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const g = canvas.getContext('2d');
+  const frame = (ms) => {
+    if (!canvas.isConnected) return;
+    TveasyWidget.draw(g, canvas.width, canvas.height, still ? 3 : ms / 1000, Date.now(), get());
+    if (still) setTimeout(() => requestAnimationFrame(frame), 1000);
+    else requestAnimationFrame(frame);
+  };
+  document.fonts.load('700 40px Golos', '12:00').then(() => document.fonts.load('400 40px Golos', 'Погода +5')).finally(() => requestAnimationFrame(frame));
+}
+
+const widgetNote = (w) => `<div class="muted small">виджет · ${[w.clock && 'часы', w.date && 'дата', w.weather && 'погода'].filter(Boolean).join(', ')}${w.city ? ` · ${esc(w.city.name)}` : ''}</div>
+  ${w.error ? `<div class="expired-note">Погода не обновилась: ${esc(w.error)}</div>` : ''}
+  ${w.oldPlayers?.length ? `<div class="sheet-old">Обновите плеер, чтобы виджет появился на экранах: ${esc(w.oldPlayers.join(', '))}</div>` : ''}`;
+
+/**
+ * Окно виджета: новый или правка m. withDuration — спросить и длительность показа (из плейлиста).
+ * Возвращает { id, name, duration } или null при отмене.
+ */
+function widgetDialog({ m = null, folderId = null, withDuration = false } = {}) {
+  const dlg = $('#widget-dlg');
+  const w = m?.widget ?? { clock: true, date: true, weather: true, city: null };
+  let city = w.city;
+  let weather = null;
+  let named = !!m; // имя уже введено руками или сохранено: город его больше не меняет
+  dlg.innerHTML = `<form class="sheet-form">
+    <h3>${m ? 'Виджет «Часы и погода»' : 'Добавить виджет «Часы и погода»'}</h3>
+    <div class="sheet-cols">
+      <div class="sheet-fields">
+        <div class="fld city-box"><label for="w-city">Город</label>
+          <input id="w-city" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="w-cities" placeholder="Начните вводить название" value="${esc(city?.name ?? '')}">
+          <ul id="w-cities" role="listbox" hidden></ul>
+        </div>
+        <p class="muted small">Погода и часы будут по этому городу. Для другого города добавьте ещё один виджет.</p>
+        <fieldset class="w-parts"><legend>Что показывать</legend>
+          <label class="sheet-check"><input type="checkbox" name="clock" ${w.clock ? 'checked' : ''}><span>Часы</span></label>
+          <label class="sheet-check"><input type="checkbox" name="date" ${w.date ? 'checked' : ''}><span>День недели и дату</span></label>
+          <label class="sheet-check"><input type="checkbox" name="weather" ${w.weather ? 'checked' : ''}><span>Погоду сейчас и на 3 дня вперёд</span></label>
+        </fieldset>
+        ${withDuration ? `<label class="fld"><span>Показывать, секунд</span><input name="duration" type="number" min="1" max="86400" placeholder="${IMAGE_DEFAULT_SEC}" value="15"></label>` : ''}
+        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(m?.name ?? 'Часы и погода')}"></label>
+      </div>
+      <div class="sheet-view">
+        <div class="day-tabs" role="group" aria-label="Экран">
+          <button type="button" class="secondary" data-o="landscape" aria-pressed="true">Горизонтальный</button>
+          <button type="button" class="secondary" data-o="portrait" aria-pressed="false">Вертикальный</button>
+        </div>
+        <canvas class="w-view" width="1280" height="720" role="img" aria-label="Как виджет выглядит на экране"></canvas>
+        <p class="muted small" data-hint></p>
+      </div>
+    </div>
+    <p class="error" data-err role="alert"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="secondary" data-cancel>Отмена</button>
+      <button data-save>${m ? 'Сохранить' : withDuration ? 'Добавить в плейлист' : 'Добавить'}</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  const err = $('[data-err]', dlg);
+  const hint = $('[data-hint]', dlg);
+  const input = $('#w-city', dlg);
+  const listEl = $('#w-cities', dlg);
+  const canvas = $('canvas', dlg);
+  const opts = () => ({ clock: form.clock.checked, date: form.date.checked });
+
+  dlg.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => {
+    dlg.querySelectorAll('[data-o]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    [canvas.width, canvas.height] = b.dataset.o === 'portrait' ? [720, 1280] : [1280, 720];
+  }));
+
+  let run = 0;
+  const loadWeather = async () => {
+    const n = ++run;
+    weather = null;
+    hint.textContent = '';
+    if (!city) { hint.textContent = form.weather.checked ? 'Выберите город, и здесь появится его погода.' : ''; return; }
+    try {
+      const r = await api(`/widgets/weather?city=${city.id}`);
+      if (n !== run) return;
+      weather = r;
+      if (form.weather.checked && !r.hours.length) hint.textContent = `Прогноза пока нет: ${r.error ?? 'сервис погоды молчит'}. Виджет можно добавить, погода появится сама.`;
+    } catch (e) {
+      if (n === run) hint.textContent = e.message;
+    }
+  };
+
+  // ----- выбор города -----
+  let found = [];
+  let active = -1;
+  let timer = null;
+  let asked = 0;
+  const paint = () => {
+    listEl.hidden = !found.length;
+    input.setAttribute('aria-expanded', String(!!found.length));
+    listEl.innerHTML = found.map((c, i) => `<li role="option" id="w-c${i}" data-i="${i}" aria-selected="${i === active}">${esc(c.name)}<span class="muted small">${esc(c.region)}</span></li>`).join('');
+    if (active >= 0) input.setAttribute('aria-activedescendant', `w-c${active}`);
+    else input.removeAttribute('aria-activedescendant');
+  };
+  const closeList = () => { asked++; clearTimeout(timer); found = []; active = -1; paint(); };
+  const choose = (c) => {
+    city = c;
+    input.value = c.name;
+    err.textContent = '';
+    if (!named) form.name.value = `Часы и погода, ${c.name}`;
+    closeList();
+    loadWeather();
+  };
+  input.oninput = () => {
+    if (city) { city = null; loadWeather(); }
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) return closeList();
+    timer = setTimeout(async () => {
+      const n = ++asked;
+      try {
+        const r = await api(`/widgets/cities?q=${encodeURIComponent(q)}`);
+        if (n !== asked) return;
+        found = r;
+        active = r.length ? 0 : -1;
+        paint();
+        if (!r.length) hint.textContent = 'Такого города нет в списке. Выберите ближайший крупный.';
+      } catch (e) {
+        if (n === asked) err.textContent = e.message;
+      }
+    }, 200);
+  };
+  input.onkeydown = (e) => {
+    if (!found.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length;
+      paint();
+      $('[aria-selected="true"]', listEl)?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      choose(found[active]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); // закрыть список, а не всё окно
+      closeList();
+    }
+  };
+  listEl.onmousedown = (e) => {
+    e.preventDefault(); // поле не теряет фокус раньше выбора
+    const li = e.target.closest('li');
+    if (li) choose(found[Number(li.dataset.i)]);
+  };
+  input.onblur = () => closeList();
+  form.name.oninput = () => (named = true);
+  form.weather.onchange = () => loadWeather();
+
+  return new Promise((resolve) => {
+    let result = null;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const o = { ...opts(), weather: form.weather.checked };
+      if (!o.clock && !o.date && !o.weather) return void (err.textContent = 'Отметьте, что показывать');
+      if (!city && (o.weather || input.value.trim())) {
+        err.textContent = 'Выберите город из списка';
+        input.focus();
+        return;
+      }
+      const btn = $('[data-save]', dlg);
+      btn.disabled = true;
+      try {
+        const name = form.name.value.trim();
+        const r = await api(m ? `/widgets/${m.id}` : '/widgets', { method: m ? 'PUT' : 'POST', body: { ...o, cityId: city?.id ?? null, name, folderId } });
+        const d = Number(form.duration?.value);
+        result = { id: m?.id ?? r.id, name, duration: Number.isInteger(d) && d > 0 ? d : null };
+        dlg.close();
+      } catch (ex) {
+        err.textContent = ex.message;
+        btn.disabled = false;
+      }
+    };
+    $('[data-cancel]', dlg).onclick = () => dlg.close();
+    dlg.onclose = () => { clearTimeout(timer); run++; asked++; dlg.innerHTML = ''; resolve(result); };
+    dlg.showModal();
+    playWidget(canvas, () => ({ ...opts(), city: city?.name ?? '', offset: weather?.offset, weather: form.weather.checked ? weather : null }));
+    loadWeather();
   });
 }
 
@@ -1248,14 +1440,14 @@ async function viewMedia(view) {
                 <td class="name-cell">
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     <button class="link file-name" data-preview title="Открыть">${esc(m.name)}</button>
-                    <button class="link" data-rename title="${m.sheet ? 'Изменить меню' : 'Переименовать'}">${ic('edit')}</button>
+                    <button class="link" data-rename title="${m.widget ? 'Изменить виджет' : m.sheet ? 'Изменить меню' : 'Переименовать'}">${ic('edit')}</button>
                   </div>
-                  ${m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
+                  ${m.widget ? widgetNote(m.widget) : m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
                   ${m.folderId != null && m.folderId !== curFolder?.id && mediaFolder !== 'none' ? `<div class="folder-tag">${ic('folder')}${esc(tree.path(m.folderId))}</div>` : ''}
                   ${m.expired ? '<div class="expired-note">срок действия истёк</div>' : ''}
                 </td>
                 <td class="exp-cell">${expiryChip(m)}</td>
-                <td class="row-actions"><button class="secondary icon" data-dl title="Скачать файл">${ic('download')}</button>
+                <td class="row-actions">${m.widget ? '' : `<button class="secondary icon" data-dl title="Скачать файл">${ic('download')}</button>`}
                   <button class="danger icon" data-del title="Удалить файл"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button></td>
               </tr>`).join('')}
           </table></div>
@@ -1354,10 +1546,16 @@ async function viewMedia(view) {
   const newEntries = (files) => files.map((f) => ({ file: f, name: f.name, status: 'wait', progress: 0, note: '' }));
   pageActions(`<input type="file" id="files" multiple accept="image/*,video/*" hidden>
     <button class="secondary" id="add-sheet" title="Меню на каждый день недели из вашей таблицы">${ic('table')} Google Таблица</button>
+    <button class="secondary" id="add-widget" title="Часы, дата и прогноз погоды">${ic('weather')} Виджет</button>
     <button id="upload" title="${esc(curFolder ? `В папку «${tree.path(curFolder.id)}»` : 'В библиотеку, без папки')}">${ic('upload')} Загрузить файлы</button>`);
   $('#add-sheet').onclick = safe(async () => {
     if (!(await sheetDialog({ folderId: curFolder?.id ?? null }))) return;
     toast('Меню добавлено. Теперь добавьте его в плейлист');
+    route();
+  });
+  $('#add-widget').onclick = safe(async () => {
+    if (!(await widgetDialog({ folderId: curFolder?.id ?? null }))) return;
+    toast('Виджет добавлен. Теперь добавьте его в плейлист');
     route();
   });
   const picker = $('#files');
@@ -1576,7 +1774,9 @@ async function viewMedia(view) {
       await setExpiry(m.id, date ? date.toISOString() : null);
     });
     tr.querySelectorAll('[data-preview]').forEach((el) => (el.onclick = () => openPreview(m)));
-    $('[data-rename]', tr).onclick = m.sheet
+    $('[data-rename]', tr).onclick = m.widget
+      ? safe(async () => { if (await widgetDialog({ m })) { toast('Виджет сохранён'); route(); } })
+      : m.sheet
       ? safe(async () => { if (await sheetDialog({ m })) { toast('Меню сохранено'); route(); } })
       : () => startRename(tr, m);
     // Перетаскивание в папку слева — за любое место строки. Если строка отмечена, едут все отмеченные.
@@ -1599,7 +1799,8 @@ async function viewMedia(view) {
       rowsById.forEach((r) => r.classList.remove('dragging'));
       $('#mfolders', view).classList.remove('drop-hint');
     };
-    $('[data-dl]', tr).onclick = () => downloadFile(m.id);
+    const dl = $('[data-dl]', tr); // у виджета нет файла
+    if (dl) dl.onclick = () => downloadFile(m.id);
     $('[data-del]', tr).onclick = safe(async () => {
       if (!(await askConfirm('Удалить файл?', { text: 'Он пропадёт из всех плейлистов.' }))) return;
       await api(`/media/${tr.dataset.id}`, { method: 'DELETE' });
@@ -1739,7 +1940,7 @@ function pickMedia({ media, folders, title }) {
   const visible = () => media.filter((m) =>
     (pickerFolder === 'all' || (pickerFolder === 'none' ? m.folderId == null : pickerIds.has(m.folderId))) &&
     (!search || m.name.toLocaleLowerCase('ru').includes(search))).sort(MEDIA_SORTS[pickerSort].cmp);
-  const lenLabel = (m) => (m.sheet ? 'меню из таблицы' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
+  const lenLabel = (m) => (m.widget ? 'виджет' : m.sheet ? 'меню из таблицы' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
   const summary = () => {
     const n = selected.length;
     let total = 0, unknown = false;
@@ -2048,6 +2249,7 @@ async function viewPlaylists(view) {
       </div>
       <div class="row pl-summary" ${items.length ? '' : 'hidden'}>
         <span class="grow" id="pl-total"></span>
+        <button class="secondary" data-addwidget title="Часы, дата и прогноз погоды">${ic('weather')} Добавить виджет</button>
         <button class="secondary" data-addfiles>+ Добавить файлы</button>
       </div>
       <table class="playlist">
@@ -2069,7 +2271,7 @@ async function viewPlaylists(view) {
           </tr>`).join('')}
       </table>
       ${items.length === 0
-        ? `<div class="empty-pl"><p class="muted">В плейлисте пока нет файлов.</p><button data-addfiles>+ Добавить файлы</button></div>`
+        ? `<div class="empty-pl"><p class="muted">В плейлисте пока нет файлов.</p><div class="row"><button data-addfiles>+ Добавить файлы</button><button class="secondary" data-addwidget>${ic('weather')} Добавить виджет</button></div></div>`
         : '<p class="muted">Порядок меняется перетаскиванием или стрелками. Файл можно скопировать, чтобы он повторялся несколько раз за цикл.</p>'}`;
 
     let dragFrom = null;
@@ -2153,6 +2355,18 @@ async function viewPlaylists(view) {
       dirty = true;
       draw();
       toast(`Добавлено: ${r.ids.length}`);
+      editor.querySelector('tr[data-i]:last-child')?.scrollIntoView({ block: 'nearest' });
+    })));
+    editor.querySelectorAll('[data-addwidget]').forEach((b) => (b.onclick = safe(async () => {
+      const r = await widgetDialog({ withDuration: true });
+      if (!r) return;
+      pl.name = $('#pl-name', editor).value;
+      const m = (await api('/media')).find((x) => x.id === r.id);
+      for (const list of [allMedia, media]) if (!list.some((x) => x.id === m.id)) list.push(m); // чтобы работал просмотр и выбор в «Добавить файлы»
+      items.push({ mediaId: m.id, name: m.name, type: m.type, expiresAt: m.expiresAt, duration: r.duration });
+      dirty = true;
+      draw();
+      toast('Виджет добавлен. Не забудьте сохранить плейлист');
       editor.querySelector('tr[data-i]:last-child')?.scrollIntoView({ block: 'nearest' });
     })));
     $('#save', editor).onclick = safe(async () => {
