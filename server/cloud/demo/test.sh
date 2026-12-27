@@ -55,7 +55,7 @@ api POST "/demos/$ID/start" '{}' >/dev/null; until_demo '.demos[0].state == "run
 # Адреса в интернете: тот же помощник с доменом и Caddy с Caddyfile из репозитория (сертификаты свои, не Let's Encrypt).
 sed -i -e 's/DOMAIN: ""/DOMAIN: "tveasy.ru"/' docker-compose.yml
 sed 's/^\ttls {/\ttls internal {/' "$HERE/../Caddyfile" > "$DIR/Caddyfile"
-docker run -d --name tveasy-https -p 443:443 -v "$DIR/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
+docker run -d --name tveasy-https -p 127.0.0.1:443:443 -v "$DIR/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
 docker compose up -d; until_demo '.demos[0] | .state == "running" and .url == "https://romashka.tveasy.ru"'
 R=(--noproxy '*' --resolve '*:443:127.0.0.1') # только этот компьютер: настоящий домен не нужен
 for _ in $(seq 30); do curl -fsSk "${R[@]}" -o /dev/null https://romashka.tveasy.ru/ 2>/dev/null && break; sleep 1; done
