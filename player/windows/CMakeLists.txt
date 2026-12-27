@@ -60,6 +60,10 @@ add_subdirectory("watchdog")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Встроенный браузер собирается с заголовками C++/WinRT, которые в C++17 берут <experimental/coroutine>.
+# Новые компиляторы Visual Studio считают это ошибкой STL1011, пока не задано это имя.
+target_compile_definitions(webview_all_windows_plugin PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
