@@ -18,7 +18,7 @@ async function api(path, { method = 'GET', body } = {}) {
     logout();
     throw new Error('Требуется вход');
   }
-  if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { data });
+  if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { data, status: r.status });
   return data;
 }
 
@@ -425,6 +425,16 @@ function suggestName(name, taken) {
   for (let n = 2; ; n++) {
     const candidate = `${clean} (${n})${ext}`;
     if (!taken.has(candidate.trim().toLocaleLowerCase('ru'))) return candidate;
+  }
+}
+
+/** Свободное имя копии: «Меню — копия», «Меню — копия 2»… */
+function suggestCopyName(name, names) {
+  const taken = new Set(names.map((n) => n.trim().toLocaleLowerCase('ru')));
+  const base = `${name.trim().replace(/ — копия( \d+)?$/, '')} — копия`;
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? base : `${base} ${n}`;
+    if (!taken.has(candidate.toLocaleLowerCase('ru'))) return candidate;
   }
 }
 
@@ -1824,7 +1834,8 @@ async function viewPlaylists(view) {
   const tree = folderTree(folders);
   const inSubtree = (fid) => { const ids = new Set(tree.subtree(fid)); return playlists.filter((p) => ids.has(p.folderId)); };
   const plRow = (p, depth) => `
-          <li data-id="${p.id}" class="in-folder ${p.id === currentPlaylist ? 'active' : ''}" style="--depth:${depth}" draggable="true">${esc(p.name)}<span class="muted">${p.items}</span></li>`;
+          <li data-id="${p.id}" class="in-folder ${p.id === currentPlaylist ? 'active' : ''}" style="--depth:${depth}" draggable="true">${esc(p.name)}<span class="muted">${p.items}</span>
+            <span class="folder-actions"><button class="link" data-pcopy="${p.id}" title="Копировать плейлист">${ic('copy')}</button></span></li>`;
   const folderBlock = (f, depth) => {
     const fid = f ? f.id : null;
     const key = keyOf(fid);
@@ -1942,6 +1953,33 @@ async function viewPlaylists(view) {
       },
     });
   };
+  /** Копия плейлиста под новым именем; занятое имя — окно открывается снова с пояснением. */
+  const copyPlaylist = async (pid) => {
+    const src = playlists.find((p) => p.id === pid);
+    const srcName = (pid === pl.id && $('#pl-name', view).value.trim()) || src.name;
+    let name = suggestCopyName(srcName, playlists.map((p) => p.name));
+    let text = 'В копии будут те же файлы, порядок и длительность показа.';
+    for (let left = false; ;) {
+      name = await askDialog({ title: `Копировать плейлист «${srcName}»`, text, ok: 'Копировать', input: { value: name, placeholder: 'Название копии' } });
+      if (name == null) return left ? route() : undefined;
+      // Копируется сохранённое на сервере, поэтому сначала решаем судьбу несохранённых изменений.
+      if (!left && !(await canLeave())) return;
+      left = true;
+      try {
+        const { id } = await api(`/playlists/${pid}/copy`, { method: 'POST', body: { name } });
+        currentPlaylist = id;
+        toast(`Создана копия «${name}»`);
+        return route();
+      } catch (e) {
+        if (e.status !== 409) { route(); throw e; }
+        text = `${e.message}. Укажите другое название.`;
+      }
+    }
+  };
+  plTree.querySelectorAll('[data-pcopy]').forEach((b) => (b.onclick = safe(async (e) => {
+    e.stopPropagation(); // клик по строке открыл бы исходный плейлист
+    await copyPlaylist(Number(b.dataset.pcopy));
+  })));
   plTree.querySelectorAll('[data-padd]').forEach((b) => (b.onclick = () => newPlaylistIn(b.dataset.padd)));
   plTree.querySelectorAll('[data-fsub]').forEach((b) => (b.onclick = safe(async () => {
     const id = await addSubfolder('/folders', tree.byId.get(Number(b.dataset.fsub)));
@@ -2000,6 +2038,7 @@ async function viewPlaylists(view) {
         ${folders.length ? folderSelect(pl.folderId ?? null, 'id="pl-folder" title="Папка"') : ''}
         <span class="muted" id="dirty">${dirty ? 'есть несохранённые изменения' : ''}</span>
         <button id="save">Сохранить</button>
+        <button class="secondary" id="copy-pl" title="Создать копию этого плейлиста">Копировать</button>
         <button class="danger" id="del">Удалить</button>
       </div>
       <div class="row pl-summary" ${items.length ? '' : 'hidden'}>
@@ -2116,6 +2155,7 @@ async function viewPlaylists(view) {
       toast('Плейлист сохранён — экраны обновятся в течение 30 секунд');
       route();
     });
+    $('#copy-pl', editor).onclick = safe(() => copyPlaylist(pl.id));
     $('#del', editor).onclick = safe(async () => {
       if (!(await askConfirm(`Удалить плейлист «${pl.name}»?`, { text: 'Экраны и расписание, где он выбран, останутся без него.' }))) return;
       await api(`/playlists/${pl.id}`, { method: 'DELETE' });

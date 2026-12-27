@@ -611,6 +611,26 @@ export default async function adminRoutes(app, { ctx }) {
     return { id: Number(r.lastInsertRowid) };
   });
 
+  // Копия: те же файлы, порядок, длительности и папка. Экраны и расписание остаются на исходном плейлисте.
+  app.post('/playlists/:id/copy', async (req) => {
+    removeExpired(db);
+    const src = db.prepare('SELECT id, folder_id FROM playlists WHERE id = ?').get(id(req));
+    if (!src) throw notFound();
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) throw bad('Укажите название');
+    if (nameTaken(db.prepare('SELECT id, name FROM playlists').all(), name)) {
+      throw new HttpError(409, `Плейлист «${name}» уже существует`);
+    }
+    return tx(db, () => {
+      const copyId = Number(db.prepare('INSERT INTO playlists (name, folder_id) VALUES (?, ?)').run(name, src.folder_id).lastInsertRowid);
+      db.prepare(
+        `INSERT INTO playlist_items (playlist_id, media_id, position, duration)
+         SELECT ?, media_id, position, duration FROM playlist_items WHERE playlist_id = ? ORDER BY position`,
+      ).run(copyId, src.id);
+      return { id: copyId };
+    });
+  });
+
   app.put('/playlists/:id', async (req) => {
     const pid = id(req);
     if (!db.prepare('SELECT 1 FROM playlists WHERE id = ?').get(pid)) throw notFound();
