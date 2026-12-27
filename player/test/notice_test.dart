@@ -23,7 +23,8 @@ class _ShowState extends State<_Show> {
 
 void main() {
   const text = 'Срок лицензии TVEasy истёк. Необходимо оплатить подписку';
-  Widget app(String? notice) => MaterialApp(home: Scaffold(body: WithNotice(notice: notice, child: const _Show())));
+  Widget app(String? notice, {bool below = false}) =>
+      MaterialApp(home: Scaffold(body: WithNotice(notice: notice, below: below, child: const _Show())));
 
   testWidgets('строка появляется и исчезает, показ не перезапускается', (tester) async {
     await tester.pumpWidget(app(null));
@@ -32,6 +33,15 @@ void main() {
     expect(find.text(text), findsOneWidget);
     await tester.pumpWidget(app(null));
     expect(find.text(text), findsNothing);
+    expect(_Show.started, 1);
+  });
+
+  testWidgets('на Linux строка стоит под показом, и показ не перезапускается', (tester) async {
+    _Show.started = 0;
+    await tester.pumpWidget(app(null, below: true));
+    await tester.pumpWidget(app(text, below: true));
+    final bar = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(ColoredBox)).first);
+    expect(tester.getRect(find.byType(_Show)).bottom, bar.top);
     expect(_Show.started, 1);
   });
 

@@ -1,7 +1,7 @@
 name: tveasy_player
 description: Плеер цифровых вывесок для Android TV, Windows и Linux.
 publish_to: 'none'
-version: 0.11.0+1100
+version: 0.12.0+1200
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -28,3 +28,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Golos Text
+      fonts:
+        - asset: fonts/GolosText-Regular.ttf
+        - asset: fonts/GolosText-Bold.ttf
+          weight: 700

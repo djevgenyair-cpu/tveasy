@@ -2,15 +2,18 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { removeExpired } from './expiry.js';
 import { mediaType } from './html-widget.js';
-import { onlySupported } from './player-support.js';
 import { splitByDays } from './sheets.js';
+import { cityById } from './weather.js';
+import { widgetMedia } from './widgets.js';
+
+const BASIC = ['image', 'video']; // показывает плеер любой версии
 
 /**
  * Манифест для плеера: все плейлисты из расписания группы экрана,
  * список нужных файлов и само расписание. Плеер сам выбирает, что
  * играть сейчас, поэтому продолжает работать без связи с сервером.
  */
-export function buildManifest(db, display) {
+export function buildManifest(db, display, { weather, features = [] } = {}) {
   removeExpired(db);
   // Плейлист, назначенный самому экрану, играет всегда и заменяет расписание группы.
   const ownPlaylist = display.playlist_id ? db.prepare('SELECT 1 FROM playlists WHERE id = ?').get(display.playlist_id) : null;
@@ -30,18 +33,31 @@ export function buildManifest(db, display) {
     return { id: p.id, name: p.name, items: getItems.all(id).map((i) => ({ ...i })) };
   });
   // Плейлисты с меню из таблицы превращаются в отдельные плейлисты на каждый день недели.
-  const byDays = splitByDays(db, source, rules);
-  const { sheetMedia } = byDays;
+  const split = splitByDays(db, source, rules);
+  const { sheetMedia } = split;
 
-  const mediaIds = [...new Set(byDays.playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
+  const mediaIds = [...new Set(split.playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
   const getMedia = db.prepare(`SELECT id, ${mediaType()} AS type, size, sha256, filename, expires_at FROM media WHERE id = ?`);
-  const allMedia = mediaIds.map((id) => {
+  const all = mediaIds.map((id) => {
     if (sheetMedia.has(id)) return sheetMedia.get(id);
     const m = getMedia.get(id);
+    const widget = widgetMedia(db, m);
+    if (widget) return widget;
     // expiresAt передаём плееру: он перестанет показывать файл вовремя даже без связи.
     return { id: m.id, type: m.type, size: m.size, sha256: m.sha256, ext: path.extname(m.filename), expiresAt: m.expires_at };
   });
-  const { playlists, schedules, media } = onlySupported({ ...byDays, media: allMedia }, display.features);
+
+  // Старому плееру не отдаём то, чего он не умеет: элемент пропускается, остальное играет как обычно.
+  // Плейлист, в котором после этого ничего не осталось, уступает место следующему правилу расписания.
+  const media = all.filter((m) => BASIC.includes(m.type) || features.includes(m.type));
+  const skipped = new Set(all.filter((m) => !media.includes(m)).map((m) => m.id));
+  const emptied = new Set();
+  const playlists = !skipped.size ? split.playlists : split.playlists.flatMap((p) => {
+    const items = p.items.filter((i) => !skipped.has(i.mediaId));
+    if (p.items.length && !items.length) emptied.add(p.id);
+    return emptied.has(p.id) ? [] : [{ ...p, items }];
+  });
+  const schedules = split.schedules.filter((s) => !emptied.has(s.playlist_id));
 
   const schedule = schedules.map((s) => ({
     playlistId: s.playlist_id,
@@ -53,6 +69,9 @@ export function buildManifest(db, display) {
 
   const body = { displayName: display.name, playlists, media, schedule };
   const version = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 16);
-  // Звук не входит в version: его переключение не перезапускает показ на экране.
-  return { version, muted: !!display.muted, ...body };
+  // Прогнозы по городам виджетов: { номер города: { offset, hours, days } }.
+  const cities = [...new Set(media.map((m) => m.widget?.city?.id).filter(Boolean))].map(cityById);
+  const forecasts = Object.fromEntries(cities.map((c) => [c.id, weather.forecast(c)]));
+  // Звук и погода не входят в version: их изменение не перезапускает показ на экране.
+  return { version, muted: !!display.muted, ...(cities.length ? { weather: forecasts } : {}), ...body };
 }

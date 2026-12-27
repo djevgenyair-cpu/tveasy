@@ -59,11 +59,14 @@ class LocalPages {
   }
 }
 
-/// HTML-код на весь экран. Касания и пульт странице не достаются: ими управляют плеером.
+/// HTML-код на весь экран, пока [file] не null. Касания и пульт странице не достаются: ими управляют плеером.
+///
+/// Встроенный браузер один на всё время показа: новый на каждый круг плейлиста копил бы память, а экран
+/// работает неделями. Между показами в нём пустая страница, чтобы код не выполнялся за другими файлами.
 class HtmlView extends StatefulWidget {
   const HtmlView({super.key, required this.file, required this.onFailed});
 
-  final File file;
+  final File? file;
 
   /// Встроенного браузера на устройстве нет или он не запустился.
   final void Function(Object error) onFailed;
@@ -75,33 +78,64 @@ class HtmlView extends StatefulWidget {
 class _HtmlViewState extends State<HtmlView> {
   WebViewController? _controller;
 
+  /// Загрузки идут строго по очереди: иначе пустая страница могла бы прийти позже нужной.
+  Future<void> _queue = Future.value();
+
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.file != null) _open();
   }
 
-  Future<void> _load() async {
-    try {
-      final pages = await LocalPages.start();
-      final c = WebViewController();
-      await c.setJavaScriptMode(JavaScriptMode.unrestricted);
+  @override
+  void didUpdateWidget(HtmlView old) {
+    super.didUpdateWidget(old);
+    if (old.file?.path != widget.file?.path) _open();
+  }
+
+  @override
+  void dispose() {
+    final c = _controller;
+    if (c != null) unawaited(_queue.then((_) => c.loadRequest(_blank)).catchError((_) {}));
+    super.dispose();
+  }
+
+  static final _blank = Uri.parse('about:blank');
+
+  void _open() {
+    final file = widget.file;
+    _queue = _queue.then((_) async {
+      if (!mounted || widget.file?.path != file?.path) return; // пока ждали очереди, элемент сменился
       try {
-        await c.setBackgroundColor(const Color(0xFF000000));
-      } catch (_) {
-        // macOS не везде умеет: до загрузки мелькнёт белый фон.
+        if (file == null) {
+          await _controller?.loadRequest(_blank);
+          return;
+        }
+        final pages = await LocalPages.start();
+        final c = _controller ?? await _create();
+        await c.loadRequest(pages.uriFor(file));
+        if (mounted && _controller == null) setState(() => _controller = c);
+      } catch (e) {
+        if (mounted && file != null) widget.onFailed(e);
       }
-      await c.loadRequest(pages.uriFor(widget.file));
-      if (mounted) setState(() => _controller = c);
-    } catch (e) {
-      if (mounted) widget.onFailed(e);
+    });
+  }
+
+  static Future<WebViewController> _create() async {
+    final c = WebViewController();
+    await c.setJavaScriptMode(JavaScriptMode.unrestricted);
+    try {
+      await c.setBackgroundColor(const Color(0xFF000000));
+    } catch (_) {
+      // Умеют не все системы: до загрузки мелькнёт белый фон.
     }
+    return c;
   }
 
   @override
   Widget build(BuildContext context) {
     final c = _controller;
-    if (c == null) return const SizedBox.expand();
+    if (c == null || widget.file == null) return const SizedBox.shrink();
     return ExcludeFocus(child: IgnorePointer(child: SizedBox.expand(child: WebViewWidget(controller: c))));
   }
 }

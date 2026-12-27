@@ -787,7 +787,7 @@ dialog#ask.wide { width: min(92vw, 620px); }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 
 /* ============ Меню из Google Таблицы ============ */
-dialog#sheet-dlg, dialog#html-dlg { width: min(94vw, 1040px); }
+dialog#sheet-dlg, dialog#widget-dlg, dialog#html-dlg { width: min(94vw, 1040px); }
 .sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
 .sheet-fields { display: grid; gap: 14px; align-content: start; }
 .sheet-fields p { margin: -6px 0 0; }
@@ -803,11 +803,20 @@ dialog#sheet-dlg, dialog#html-dlg { width: min(94vw, 1040px); }
 .name-cell .sheet-old { margin: 2px 0 0; }
 .day-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .day-tabs button.secondary[aria-pressed="true"], .day-tabs button.secondary[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.city-box { position: relative; }
+.city-box ul { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 6px; list-style: none; max-height: 290px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 14px 34px rgb(0 0 0 / .22); }
+.city-box li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.city-box li:hover, .city-box li[aria-selected="true"] { background: var(--surface-2); }
+.w-parts { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.w-parts legend { margin-bottom: 8px; padding: 0; }
+.w-view { display: block; max-width: 100%; max-height: 56vh; margin: 0 auto; border-radius: 8px; }
+.sheet-view .w-view + p { margin: 10px 0 0; }
+
 @media (max-width: 760px) { .sheet-cols { grid-template-columns: minmax(0, 1fr); } }
 
 /* HTML-код */
 .fld textarea { width: 100%; font-weight: 400; }
-.fld .html-code { font: 13.5px/1.5 ui-monospace, Consolas, monospace; resize: vertical; white-space: pre; overflow: auto; }
+.fld .html-code { height: auto; min-height: 250px; padding: 10px 12px; font: 13.5px/1.5 ui-monospace, Consolas, monospace; resize: vertical; white-space: pre; overflow: auto; }
 .html-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .html-opts input[type=color] { height: 46px; padding: 5px; cursor: pointer; }
 .html-frame { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; background: #000; }
@@ -817,3 +826,8 @@ dialog#sheet-dlg, dialog#html-dlg { width: min(94vw, 1040px); }
 .code-thumb svg { width: 26px; height: 26px; }
 .pick-thumb .code-thumb { aspect-ratio: 16 / 9; border-radius: 8px; }
 span.thumb { overflow: hidden; }
+.w-menu { position: fixed; z-index: 50; display: grid; gap: 2px; width: min(360px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 14px 34px rgb(0 0 0 / .22); }
+.w-menu button { white-space: normal; display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 10px; border: 0; border-radius: 10px; background: none; color: var(--text); text-align: left; box-shadow: none; }
+.w-menu button:hover, .w-menu button:focus-visible { background: var(--surface-2); }
+.w-menu b, .w-menu .muted { display: block; font-weight: 400; }
+.w-menu b { font-weight: 600; }

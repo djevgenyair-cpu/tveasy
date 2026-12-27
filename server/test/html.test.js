@@ -7,6 +7,8 @@ import Fastify from 'fastify';
 import { openDb } from '../src/db.js';
 import { createHtmlWidgets, page } from '../src/html-widget.js';
 import { createSheets } from '../src/sheets.js';
+import { createWeather } from '../src/weather.js';
+import { createWidgets } from '../src/widgets.js';
 import { createStorage } from '../src/storage.js';
 import adminRoutes from '../src/routes/admin.js';
 import playerRoutes from '../src/routes/player.js';
@@ -15,6 +17,7 @@ async function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'html-'));
   const db = openDb(path.join(dir, 'signage.db'));
   const license = { maxDisplays: 10 };
+  const weather = createWeather({ db });
   const ctx = {
     db, license, mediaDir: dir, pairing: {},
     auth: { serverId: 's', adminFor: () => ({ id: 1, login: 'admin', owner: true }) },
@@ -22,6 +25,7 @@ async function setup(t) {
     subscription: { screenNotice: () => null },
     storage: createStorage({ db, license, mediaDir: dir }),
     sheets: createSheets({ db, mediaDir: dir }),
+    weather, widgets: createWidgets({ db, mediaDir: dir, weather }),
     html: createHtmlWidgets({ db, mediaDir: dir }),
   };
   const app = Fastify();

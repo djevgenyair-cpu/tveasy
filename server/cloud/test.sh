@@ -55,6 +55,9 @@ sleep 1
 docker compose down
 cp docker-compose.yml "$VPS/"; cp -r backups/latest/. "$VPS/clients/"
 cp "$HERE/docker-compose.https.yml" "$HERE/Caddyfile" "$VPS/"
+# Только 127.0.0.1: на части раннеров GitHub порт 127.0.0.2:443 занят их собственным прокси, и 0.0.0.0:443 не открыть.
+sed -i 's/"80:80", "443:443"/"127.0.0.1:80:80", "127.0.0.1:443:443"/' "$VPS/docker-compose.https.yml"
+grep -q '"127.0.0.1:443:443"' "$VPS/docker-compose.https.yml"
 sed -n '/^demo\./,/^}/p' "$HERE/Caddyfile" | sed 's/demo/romashka/g' >> "$VPS/Caddyfile"
 sed -i 's/^\treverse_proxy \(demo\|romashka\):/\ttls internal\n&/' "$VPS/Caddyfile" # в проверке сертификаты свои, а не Let's Encrypt
 printf 'BIND=127.0.0.1\nCOMPOSE_FILE=docker-compose.yml:docker-compose.https.yml\n' > "$VPS/.env"

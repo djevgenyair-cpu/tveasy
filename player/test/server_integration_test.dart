@@ -33,11 +33,13 @@ void main() {
       ..headers.addAll(admin)
       ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'test.jpg', contentType: http.MediaType('image', 'jpeg')));
     final mediaId = jsonDecode(await (await upload.send()).stream.bytesToString())['id'] as int;
+    final widgetId = (await adminJson('POST', '/widgets', {'name': 'Погода', 'clock': true, 'date': true, 'weather': true, 'cityId': '7700000000000'}))['id'] as int;
     final playlistId = (await adminJson('POST', '/playlists', {'name': 'integration'}))['id'];
     await adminJson('PUT', '/playlists/$playlistId', {
       'name': 'integration',
       'items': [
         {'mediaId': mediaId, 'duration': 7},
+        {'mediaId': widgetId, 'duration': 15},
       ],
     });
     final groupId = (await adminJson('POST', '/groups', {'name': 'integration'}))['id'];
@@ -57,7 +59,9 @@ void main() {
     expect(json['status'], 'ok');
     final manifest = Manifest.fromJson(json);
     expect(manifest.displayName, 'Тест');
-    expect(manifest.activePlaylist(DateTime.now())?.items.single.duration, 7);
+    expect(manifest.activePlaylist(DateTime.now())?.items.map((i) => i.duration), [7, 15]);
+    expect(manifest.mediaById[widgetId]!.weather!.cityName, 'Москва');
+    expect(manifest.forecasts['7700000000000']!.offset, 180);
 
     final dir = await Directory.systemTemp.createTemp('tveasy_cache');
     final cache = await MediaCache.at(dir);

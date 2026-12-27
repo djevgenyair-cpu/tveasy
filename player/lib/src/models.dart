@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'weather.dart';
+
 class MediaInfo {
   MediaInfo({
     required this.id,
@@ -6,6 +10,7 @@ class MediaInfo {
     required this.sha256,
     required this.ext,
     this.expiresAt,
+    this.weather,
   });
 
   factory MediaInfo.fromJson(Map<String, dynamic> j) => MediaInfo(
@@ -15,16 +20,20 @@ class MediaInfo {
         sha256: j['sha256'] as String,
         ext: (j['ext'] as String?) ?? '',
         expiresAt: j['expiresAt'] == null ? null : DateTime.parse(j['expiresAt'] as String),
+        weather: j['type'] == 'weather' ? WeatherWidgetInfo.fromJson(j['widget'] as Map<String, dynamic>) : null,
       );
 
   final int id;
-  final String type; // image | video | html
+  final String type; // image | video | weather | html
   final int size;
   final String sha256;
   final String ext;
 
   /// Срок действия (UTC). После него файл не показывается, даже если сервер недоступен.
   final DateTime? expiresAt;
+
+  /// Настройки виджета «Часы и погода»: у него нет файла, плеер рисует его сам.
+  final WeatherWidgetInfo? weather;
 
   bool get isVideo => type == 'video';
   bool get isHtml => type == 'html';
@@ -90,7 +99,7 @@ class ScheduleEntry {
 }
 
 class Manifest {
-  Manifest({required this.version, required this.displayName, required this.playlists, required this.media, required this.schedule, this.muted = false, this.notice});
+  Manifest({required this.version, required this.displayName, required this.playlists, required this.media, required this.schedule, this.muted = false, this.notice, this.weatherJson = '{}'});
 
   factory Manifest.fromJson(Map<String, dynamic> j) => Manifest(
         version: j['version'] as String,
@@ -100,6 +109,7 @@ class Manifest {
         schedule: (j['schedule'] as List).map((e) => ScheduleEntry.fromJson(e as Map<String, dynamic>)).toList(),
         muted: j['muted'] == true,
         notice: j['notice'] as String?,
+        weatherJson: jsonEncode(j['weather'] ?? const <String, dynamic>{}),
       );
 
   final String version;
@@ -113,6 +123,12 @@ class Manifest {
 
   /// Предупреждение сервера поверх показа, например о неоплаченной подписке (не входит в version).
   final String? notice;
+
+  /// Прогнозы по городам виджетов, как их прислал сервер (не входит в version).
+  final String weatherJson;
+  late final Map<String, Forecast> forecasts = {
+    for (final e in (jsonDecode(weatherJson) as Map<String, dynamic>).entries) e.key: Forecast.fromJson(e.value as Map<String, dynamic>),
+  };
 
   late final Map<int, MediaInfo> mediaById = {for (final m in media) m.id: m};
 

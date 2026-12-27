@@ -31,6 +31,7 @@ class MediaCache {
       File('${mediaDir.path}${Platform.pathSeparator}${m.id}_${m.sha256.substring(0, 16)}${m.ext}');
 
   bool has(MediaInfo m) {
+    if (m.weather != null) return true; // виджет без файла
     final f = fileFor(m);
     return f.existsSync() && f.lengthSync() == m.size;
   }

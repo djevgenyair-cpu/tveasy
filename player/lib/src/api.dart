@@ -3,10 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-/// Что плеер показывает кроме картинок и видео (типы через пробел). Без этого сервер такие элементы не пришлёт.
-const playerFeatures = 'html';
-
-const appVersion = '0.11.0';
+const appVersion = '0.12.0';
 
 class ApiException implements Exception {
   ApiException(this.status, this.message);
@@ -31,7 +28,8 @@ class Api {
         if (token != null) 'Authorization': 'Bearer $token',
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
-        'X-Player-Features': playerFeatures,
+        // Что плеер умеет, кроме картинок и видео: без этого сервер такие элементы не пришлёт.
+        'X-Player-Features': 'weather html',
       };
 
   Map<String, dynamic> _decode(http.Response r) {

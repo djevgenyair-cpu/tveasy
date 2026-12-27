@@ -1,6 +1,5 @@
 import { bearer } from '../auth.js';
 import { buildManifest } from '../manifest.js';
-import { parseFeatures } from '../player-support.js';
 import { sheetFile } from '../sheets.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // без 0/O, 1/I/L
@@ -15,7 +14,7 @@ function newPairCode(db) {
 }
 
 export default async function playerRoutes(app, { ctx }) {
-  const { db, auth, license, excess, subscription, pairing, mediaDir } = ctx;
+  const { db, auth, license, excess, subscription, pairing, weather, mediaDir } = ctx;
 
   // По этому ответу сервер узнаёт сам себя, когда проверяет внешний адрес из настроек.
   app.get('/hello', async () => ({ signage: 1, serverId: auth.serverId }));
@@ -58,14 +57,13 @@ export default async function playerRoutes(app, { ctx }) {
   app.get('/manifest', async (req, reply) => {
     const d = device(req, reply);
     if (!d) return reply;
-    const features = parseFeatures(req.headers['x-player-features']);
+    const features = String(req.headers['x-player-features'] ?? '').split(/[\s,]+/).filter((f) => /^[a-z]{1,20}$/.test(f)).slice(0, 20);
     db.prepare(
       "UPDATE displays SET last_seen = datetime('now'), ip = ?, platform = coalesce(?, platform), app_version = coalesce(?, app_version), features = ? WHERE id = ?",
-    ).run(req.ip, req.headers['x-player-platform'] ?? null, req.headers['x-player-version'] ?? null, features, d.id);
-    d.features = features;
+    ).run(req.ip, req.headers['x-player-platform'] ?? null, req.headers['x-player-version'] ?? null, features.join(' ') || null, d.id);
     if (!d.paired) return { status: 'pending', pairCode: d.pair_code, serverId: auth.serverId };
     // Строка о неоплаченной подписке не входит в version: она появляется и исчезает, не перезапуская показ.
-    return { status: 'ok', serverId: auth.serverId, ...excess.manifest(d, () => buildManifest(db, d)), notice: subscription.screenNotice() };
+    return { status: 'ok', serverId: auth.serverId, ...excess.manifest(d, () => buildManifest(db, d, { weather, features })), notice: subscription.screenNotice() };
   });
 
   app.get('/media/:id', async (req, reply) => {

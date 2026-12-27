@@ -26,7 +26,7 @@ J
 "$DIR/bin/pebble-challtestsrv" -defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -doh "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055 >/dev/null 2>&1 & PIDS+=($!)
 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 "$DIR/bin/pebble" -config "$DIR/pebble.json" -dnsserver 127.0.0.1:8053 > "$DIR/pebble.log" 2>&1 & PIDS+=($!)
 
-docker run -d --name tveasy-test-dsm -p 80:80 -p 443:80 caddy:2-alpine caddy respond --listen :80 'dsm' >/dev/null
+docker run -d --name tveasy-test-dsm -p 127.0.0.1:80:80 -p 127.0.0.1:443:80 caddy:2-alpine caddy respond --listen :80 'dsm' >/dev/null
 docker run -d --name tveasy-test-site -p 8091:80 caddy:2-alpine caddy respond --listen :80 'site' >/dev/null
 docker run -d --name tveasy-test-portal -p 8090:8090 -v "$DIR/portal:/data" -e PORTAL_ADMIN_PASSWORD=pw "$PORTAL" >/dev/null
 for _ in $(seq 60); do curl -fsS -o /dev/null http://localhost:8090/ 2>/dev/null && break; sleep 0.5; done

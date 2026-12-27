@@ -14,6 +14,8 @@ import { createPairing } from './pairing.js';
 import { createStorage } from './storage.js';
 import { createSheets } from './sheets.js';
 import { createHtmlWidgets } from './html-widget.js';
+import { createWeather } from './weather.js';
+import { createWidgets } from './widgets.js';
 import { createSubscription } from './subscription.js';
 import adminRoutes from './routes/admin.js';
 import playerRoutes from './routes/player.js';
@@ -32,6 +34,8 @@ const license = createLicense({
   proof: auth.licenseProof,
   cloud: /^(1|on|true)$/i.test(process.env.TVEASY_CLOUD ?? process.env.TVIZION_CLOUD ?? ''),
 });
+const { version } = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
+const weather = createWeather({ db, version });
 const ctx = {
   db,
   auth,
@@ -41,6 +45,8 @@ const ctx = {
   storage: createStorage({ db, license, mediaDir: MEDIA_DIR }),
   sheets: createSheets({ db, mediaDir: MEDIA_DIR }),
   html: createHtmlWidgets({ db, mediaDir: MEDIA_DIR }),
+  weather,
+  widgets: createWidgets({ db, mediaDir: MEDIA_DIR, weather }),
   pairing: createPairing({ db, serverId: auth.serverId }),
   mediaDir: MEDIA_DIR,
 };
@@ -77,6 +83,11 @@ const refreshSheets = () => ctx.sheets.refreshAll(app.log).catch((e) => app.log.
 setTimeout(refreshSheets, 5_000).unref();
 setInterval(refreshSheets, 120_000).unref();
 
+// Прогноз погоды для виджетов: проверяем каждые пять минут, запрос уходит, только когда прогноз пора обновить.
+const refreshWeather = () => ctx.weather.refreshAll(app.log).catch((e) => app.log.error(e));
+setTimeout(refreshWeather, 3_000).unref();
+setInterval(refreshWeather, 300_000).unref();
+
 // Раз в час (и через минуту после запуска) лицензия сверяется с порталом: отзыв ключей и их перенос
 // на другой сервер доходят до этого сервера сами. Если портал недоступен, последний файл лицензии
 // действует ещё 30 дней — уже подключённые экраны работают дальше. LICENSE_CHECK_MINUTES меняет период.
@@ -99,6 +110,6 @@ await app.listen({ port: PORT, host: process.env.HOST || '0.0.0.0' });
 startDiscovery({
   port: PORT,
   serverId: ctx.auth.serverId,
-  version: JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version,
+  version,
   log: app.log,
 });

@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tx } from './db.js';
-import { supports } from './player-support.js';
 
 /**
  * Свой HTML-код на экране.
@@ -116,7 +115,7 @@ export function createHtmlWidgets({ db, mediaDir }) {
 
     /** Подключённые экраны, где плеер ещё не умеет показывать HTML и пропустит такой элемент. */
     oldScreens: () => db.prepare('SELECT name, features FROM displays WHERE paired = 1 ORDER BY name').all()
-      .filter((d) => !supports(d.features, 'html')).map((d) => d.name),
+      .filter((d) => !String(d.features ?? '').split(' ').includes('html')).map((d) => d.name ?? 'без имени'),
 
     preview: (body) => page(parse(body)),
 
