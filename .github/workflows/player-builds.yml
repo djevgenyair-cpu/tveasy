@@ -334,7 +334,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21 # на 17 падает lint: он вызывает List.removeLast(), а его в Java 17 ещё нет
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
