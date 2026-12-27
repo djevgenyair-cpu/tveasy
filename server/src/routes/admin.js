@@ -6,6 +6,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { bearer, loginError, passwordError } from '../auth.js';
 import { tx } from '../db.js';
+import { menuTemplate } from '../menu-template.js';
 import { nowIso, removeExpired } from '../expiry.js';
 import { PORTAL_CODE_LENGTH, normalizePublicUrl } from '../pairing.js';
 import { createZip, safeNames } from '../zip.js';
@@ -365,6 +366,16 @@ export default async function adminRoutes(app, { ctx }) {
   const sheetError = (e) => (e.sheet ? bad(e.message) : e);
   /** { day? } → меню по дням и картинка одного дня, ничего не сохраняя. */
   app.post('/sheets/preview', async (req) => sheets.preview(req.body ?? {}).catch((e) => { throw sheetError(e); }));
+
+  // Шаблон таблицы для меню: даты недели в нём уже стоят.
+  app.get('/sheets/template', async (req, reply) => {
+    const file = await menuTemplate();
+    reply
+      .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('cache-control', 'no-store')
+      .header('content-disposition', attachment('tveasy-business-lunch.xlsx'));
+    return reply.send(file);
+  });
 
   const sheetName = (v, exceptId = null) => {
     const name = String(v ?? '').trim();

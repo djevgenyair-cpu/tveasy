@@ -791,6 +791,8 @@ dialog#sheet-dlg { width: min(94vw, 1040px); }
 .sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
 .sheet-fields { display: grid; gap: 14px; align-content: start; }
 .sheet-fields p { margin: -6px 0 0; }
+.sheet-tpl { display: grid; gap: 8px; justify-items: start; }
+.sheet-fields .sheet-tpl p { margin: 0; }
 .sheet-two { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
 .sheet-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; }
 .sheet-check input { flex: none; margin-top: 3px; }

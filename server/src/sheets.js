@@ -44,6 +44,8 @@ async function download(link) {
   } catch {
     throw fail('Google Таблицы не отвечают. Проверьте, есть ли у сервера интернет');
   }
+  // Загруженный на Диск файл .xlsx открывается в Таблицах, но остаётся файлом Excel; в такой ссылке есть rtpof=true.
+  if (!r.ok && /[?&]rtpof=true/.test(link)) throw fail('Это файл Excel. Откройте его в Google Таблицах, выберите «Файл» → «Сохранить как таблицу Google» и вставьте ссылку на новую таблицу');
   if (r.status === 401 || r.status === 403) throw fail(closed);
   if (r.status === 404 || r.status === 410) throw fail('Таблица не найдена. Проверьте ссылку');
   if (!r.ok) throw fail(`Google Таблицы ответили ошибкой ${r.status}`);

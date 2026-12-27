@@ -8,6 +8,7 @@ import { backupClient } from '../src/cloud-backup.js';
 import { openDb } from '../src/db.js';
 import { buildManifest } from '../src/manifest.js';
 import { parseMenu } from '../src/menu-parse.js';
+import { menuTemplate } from '../src/menu-template.js';
 import { createSheets, csvUrl, sheetFile } from '../src/sheets.js';
 
 const LINK = 'https://docs.google.com/spreadsheets/d/1abcdefghijklmnopqrstuvwxyz0123456789/edit?usp=sharing';
@@ -146,4 +147,22 @@ test('прошедшая неделя скрывается, если так вы
   const current = await show(today, 1);
   assert.equal(current.schedule.length, 5);
   assert.ok(current.media.every((m) => m.expiresAt > today.toISOString()), 'плеер скроет меню вовремя и без связи');
+});
+
+test('шаблон: настоящий xlsx, а его лист «Меню» читается как меню на пн–пт этой недели', async () => {
+  const read = async (now) => {
+    const file = await menuTemplate(now);
+    assert.equal(file.readUInt32LE(0), 0x04034b50);
+    // Архив без сжатия: лист виден в файле как текст.
+    const xml = file.toString('utf8').match(/<sheetData>.*?<\/sheetData>/)[0];
+    const csv = [...xml.matchAll(/<row .*?<\/row>/g)]
+      .map(([r]) => [...r.matchAll(/<c [^>]*?(?:\/>|>.*?<\/c>)/g)].map(([c]) => `"${c.match(/<t>(.*?)<\/t>/)?.[1] ?? ''}"`).join(','))
+      .join('\n');
+    return parseMenu(csv, now);
+  };
+  const m = await read(wed);
+  assert.equal(m.week, '14.12-18.12');
+  assert.deepEqual(Object.keys(m.days), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(m.days[1], { dishes: ['Винегрет', 'Борщ со сметаной', 'Котлета по-домашнему', 'Картофельное пюре'], extras: ['Напиток: морс / компот', 'Хлеб'] });
+  assert.equal((await read(new Date(2026, 11, 27))).week, '28.12-01.01', 'в воскресенье — уже следующая неделя');
 });
