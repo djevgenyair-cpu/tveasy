@@ -250,7 +250,7 @@ class _TveasyAppState extends State<TveasyApp> {
         return WithNotice(
           notice: m.notice,
           below: Platform.isLinux,
-          child: PlaylistPlayer(key: ValueKey('${m.version}/${p.id}'), playlist: p, manifest: m, cache: c.cache),
+          child: PlaylistPlayer(playlist: p, manifest: m, cache: c.cache),
         );
     }
   }

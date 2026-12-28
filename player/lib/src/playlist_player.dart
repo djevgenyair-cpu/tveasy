@@ -10,8 +10,41 @@ import 'html_view.dart';
 import 'models.dart';
 import 'weather_view.dart';
 
-/// Проигрывает плейлист по кругу. Один экземпляр Player используется
-/// для всех видео, картинки и HTML рисуются поверх него.
+/// Видеопроигрыватель. Их не больше двух на всё время показа: пока один доигрывает видео, второй
+/// открывает следующее. Новый на каждый файл копил бы память, а экран работает неделями.
+class _Deck {
+  _Deck() {
+    video = VideoController(player);
+  }
+
+  final Player player = Player();
+  late final VideoController video;
+  final subs = <StreamSubscription<Object?>>[];
+
+  void dispose() {
+    for (final s in subs) {
+      s.cancel();
+    }
+    player.dispose();
+  }
+}
+
+/// Элемент плейлиста на экране или под ним.
+class _Layer {
+  _Layer(this.media, this.file, this.custom);
+
+  final MediaInfo media;
+  final File file;
+
+  /// Секунды из плейлиста, если заданы.
+  int? custom;
+  final key = UniqueKey();
+  _Deck? deck;
+  bool ready = false;
+}
+
+/// Проигрывает плейлист по кругу без чёрного экрана между файлами: следующий элемент заранее
+/// готовится под текущим, и текущий уходит, только когда следующему есть что показать.
 class PlaylistPlayer extends StatefulWidget {
   const PlaylistPlayer({super.key, required this.playlist, required this.manifest, required this.cache});
 
@@ -23,21 +56,51 @@ class PlaylistPlayer extends StatefulWidget {
   State<PlaylistPlayer> createState() => _PlaylistPlayerState();
 }
 
-class _PlaylistPlayerState extends State<PlaylistPlayer> {
+class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProviderStateMixin {
   static const _defaultImageSeconds = 10;
 
-  /// Если видео не стартовало за это время — пропускаем его.
-  static const _videoStartTimeout = Duration(seconds: 15);
+  /// За сколько до смены готовим следующий элемент.
+  static const _lead = Duration(seconds: 4);
+
+  /// Если элемент не подготовился за это время — пропускаем его.
+  static const _prepareTimeout = Duration(seconds: 15);
+
+  /// Страницу показываем и недогруженной: она может ждать медленный сайт.
+  static const _htmlTimeout = Duration(seconds: 8);
   static const _videoGrace = Duration(seconds: 5);
 
-  late final Player _player = Player();
-  late final VideoController _video = VideoController(_player);
-  final _subs = <StreamSubscription<Object?>>[];
-  Timer? _timer;
+  /// Запас от «файл открыт» до первого кадра на экране.
+  static const _settle = Duration(milliseconds: 400);
+  static const _retry = Duration(seconds: 5);
+
+  late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 500))
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed) _dropOutgoing();
+    });
+  final _decks = <_Deck>[];
+
+  _Layer? _current;
+  _Layer? _next;
+  _Layer? _outgoing;
   int _index = -1;
-  MediaInfo? _current;
-  File? _currentFile;
-  int? _customDuration;
+
+  /// Время текущего элемента вышло, ждём готовности следующего.
+  bool _due = false;
+
+  /// Готовить следующий было пора, но ещё не закончился прошлый переход.
+  bool _prepareLater = false;
+
+  /// Сколько элементов подряд не удалось подготовить.
+  int _failures = 0;
+
+  Timer? _endTimer; // пора сменить текущий
+  Timer? _prepareTimer; // пора готовить следующий
+  Timer? _nextTimer; // следующий не подготовился
+  Timer? _settleTimer;
+
+  /// Устройство не умеет аппаратно декодировать два видео сразу (бывает на дешёвых приставках).
+  bool _singleDecoder = false;
+  final _decoderChecked = <int>{};
 
   /// Когда HTML не показался: такие элементы пропускаем и пробуем снова через [_htmlRetry].
   DateTime? _htmlFailedAt;
@@ -46,29 +109,66 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
   @override
   void initState() {
     super.initState();
-    _subs.add(_player.stream.completed.listen((done) {
-      if (done && (_current?.isVideo ?? false)) _next();
-    }));
-    // Сторожевой таймер: как только известна длительность видео, ждём не дольше её + запас.
-    _subs.add(_player.stream.duration.listen((d) {
-      if (_current?.isVideo == true && _customDuration == null && d > Duration.zero) {
-        _schedule(d + _videoGrace);
-      }
-    }));
-    _subs.add(_player.stream.error.listen((e) {
-      debugPrint('Ошибка воспроизведения: $e');
-      if (_current?.isVideo ?? false) _schedule(const Duration(seconds: 2));
-    }));
-    _applyVolume();
-    _next();
+    // Размер экрана известен только после initState.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _advance());
   }
-
-  void _applyVolume() => _player.setVolume(widget.manifest.muted ? 0 : 100);
 
   @override
   void didUpdateWidget(PlaylistPlayer old) {
     super.didUpdateWidget(old);
-    if (old.manifest.muted != widget.manifest.muted) _applyVolume();
+    if (old.manifest.muted != widget.manifest.muted) {
+      for (final d in _decks) {
+        _applyVolume(d);
+      }
+    }
+    if (old.manifest.version != widget.manifest.version || old.playlist.id != widget.playlist.id) {
+      // Новый плейлист начинаем сначала, а прежний файл остаётся на экране, пока первый не готов.
+      _discardNext();
+      _index = -1;
+      _failures = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _advance());
+    }
+  }
+
+  void _applyVolume(_Deck d) => d.player.setVolume(widget.manifest.muted ? 0 : 100);
+
+  /// Проигрыватель, который сейчас ничего не показывает.
+  _Deck _freeDeck() {
+    for (final d in _decks) {
+      if (!identical(d, _current?.deck)) return d;
+    }
+    final d = _Deck();
+    d.subs
+      ..add(d.player.stream.completed.listen((done) {
+        if (done && identical(_current?.deck, d)) _advance();
+      }))
+      ..add(d.player.stream.duration.listen((length) {
+        final next = _next;
+        if (identical(_current?.deck, d)) {
+          _planEnd();
+        } else if (next != null && identical(next.deck, d) && !next.ready && length > Duration.zero) {
+          // Файл открылся: ошибка до этого (например, нет звука) показу не мешает.
+          _nextTimer?.cancel();
+          _nextTimer = Timer(_prepareTimeout, () => _onFailed(next));
+        }
+      }))
+      ..add(d.player.stream.videoParams.listen((p) {
+        final next = _next;
+        if (next != null && identical(next.deck, d) && (p.dw ?? 0) > 0) _settled(next);
+      }))
+      ..add(d.player.stream.error.listen((e) {
+        debugPrint('Ошибка воспроизведения: $e');
+        final next = _next;
+        if (identical(_current?.deck, d)) {
+          _scheduleEnd(const Duration(seconds: 2));
+        } else if (next != null && identical(next.deck, d) && !next.ready) {
+          _nextTimer?.cancel();
+          _nextTimer = Timer(const Duration(seconds: 2), () => _onFailed(next));
+        }
+      }));
+    _applyVolume(d);
+    _decks.add(d);
+    return d;
   }
 
   /// Элементы, файлы которых уже есть в кэше и срок действия не истёк.
@@ -82,95 +182,306 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
     }).toList();
   }
 
-  void _schedule(Duration d) {
-    _timer?.cancel();
-    _timer = Timer(d, _next);
+  void _scheduleEnd(Duration d) {
+    _endTimer?.cancel();
+    _endTimer = Timer(d, _advance);
   }
 
-  void _next() {
-    _timer?.cancel();
+  /// Назначает смену текущего элемента и подготовку следующего.
+  void _planEnd() {
+    final current = _current;
+    if (current == null || _due) return;
+    final custom = current.custom;
+    Duration end;
+    if (custom != null) {
+      end = Duration(seconds: custom);
+    } else if (!current.media.isVideo) {
+      end = const Duration(seconds: _defaultImageSeconds);
+    } else {
+      end = current.deck!.player.state.duration;
+    }
+    final known = end > Duration.zero;
+    // Ни одно видео не должно «повесить» экран: если оно не сообщит о завершении, сработает таймер.
+    _scheduleEnd(!known
+        ? _prepareTimeout
+        : current.media.isVideo && custom == null
+            ? end + _videoGrace
+            : end);
+    _prepareTimer?.cancel();
+    if (known) {
+      final wait = end - _lead;
+      _prepareTimer = Timer(wait.isNegative ? Duration.zero : wait, _prepare);
+    }
+  }
+
+  /// Время текущего элемента вышло.
+  void _advance() {
     if (!mounted) return;
+    _due = true;
+    _endTimer?.cancel();
+    if (_next == null) {
+      _prepare();
+    } else if (_next!.ready) {
+      _commit();
+    }
+  }
+
+  /// Выбирает следующий элемент и готовит его под текущим.
+  void _prepare() {
+    _prepareTimer?.cancel();
+    if (!mounted || _next != null) return;
+    if (_outgoing != null) {
+      _prepareLater = true;
+      return;
+    }
     final items = _playable();
     if (items.isEmpty) {
-      _player.stop();
-      setState(() {
-        _current = null;
-        _currentFile = null;
-      });
-      _schedule(const Duration(seconds: 5));
+      if (!_due) return;
+      _current?.deck?.player.stop();
+      setState(() => _current = null);
+      _scheduleEnd(_retry);
       return;
     }
 
-    _index = (_index + 1) % items.length;
-    final item = items[_index];
+    final index = (_index + 1) % items.length;
+    final item = items[index];
     final media = widget.manifest.mediaById[item.mediaId]!;
-    final file = widget.cache.fileFor(media);
     final custom = (item.duration != null && item.duration! > 0) ? item.duration : null;
-    _customDuration = custom;
+    final layer = _Layer(media, widget.cache.fileFor(media), custom);
+    final current = _current;
+    final same = current != null && !media.isVideo && current.media.id == media.id && current.file.path == layer.file.path;
+    final afterVideo = media.isVideo && (current?.media.isVideo ?? false);
 
-    setState(() {
-      _current = media;
-      _currentFile = file;
-    });
+    // Заранее готовим только картинки и видео. Код страницы не должен выполняться, пока её не видно,
+    // а виджет погоды готов сразу и зря нагружал бы графику.
+    if (!_due && (same || media.isHtml || media.weather != null || (afterVideo && _singleDecoder))) return;
+    _index = index;
+
+    if (same) {
+      current.custom = custom; // уже на экране, продлеваем показ
+      _started();
+      return;
+    }
+
+    if (media.isHtml && (current?.media.isHtml ?? false)) {
+      // Встроенный браузер один, вторая страница открывается на месте первой.
+      setState(() => _current = layer);
+      _started();
+      return;
+    }
+
+    if (afterVideo && _singleDecoder) {
+      layer.deck = current!.deck;
+      setState(() => _current = layer);
+      _open(layer, play: true);
+      _started();
+      return;
+    }
 
     if (media.isVideo) {
-      _player.open(Media(file.path));
-      // Ни одно видео не должно «повесить» экран: если оно не стартует или
-      // не сообщит о завершении, сработает таймер и включится следующий элемент.
-      _schedule(custom != null ? Duration(seconds: custom) : _videoStartTimeout);
+      layer.deck = _freeDeck();
+      _open(layer, play: false);
+    }
+    setState(() => _next = layer);
+    _nextTimer = media.isHtml ? Timer(_htmlTimeout, () => _onReady(layer)) : Timer(_prepareTimeout, () => _onFailed(layer));
+    if (media.weather != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onReady(layer));
+  }
+
+  Future<void> _open(_Layer layer, {required bool play}) async {
+    try {
+      await layer.deck!.player.open(Media(layer.file.path), play: play);
+    } catch (e) {
+      debugPrint('Видео не открылось: $e');
+      _onFailed(layer);
+    }
+  }
+
+  void _settled(_Layer layer) {
+    if (layer.ready) return;
+    _settleTimer?.cancel();
+    _settleTimer = Timer(_settle, () => _onReady(layer));
+  }
+
+  void _onReady(_Layer layer) {
+    if (!mounted || !identical(_next, layer) || layer.ready) return;
+    layer.ready = true;
+    _nextTimer?.cancel();
+    if (_due) _commit();
+  }
+
+  void _onFailed(_Layer layer) {
+    if (!mounted || !identical(_next, layer) || layer.ready) return;
+    debugPrint('Файл ${layer.media.id} не показан, пропускаем');
+    setState(_discardNext);
+    _failures++;
+    // Не открылся ни один файл подряд: не крутим плейлист вхолостую.
+    final wait = _failures >= widget.playlist.items.length ? _retry : Duration.zero;
+    _prepareTimer?.cancel();
+    _prepareTimer = Timer(wait, _prepare);
+  }
+
+  void _discardNext() {
+    _nextTimer?.cancel();
+    _settleTimer?.cancel();
+    _next?.deck?.player.stop();
+    _next = null;
+  }
+
+  /// Показывает подготовленный элемент: текущий плавно растворяется над ним.
+  void _commit() {
+    final next = _next!;
+    if (next.media.isExpired(DateTime.now())) {
+      setState(_discardNext);
+      _prepare();
+      return;
+    }
+    final old = _current;
+    _settleTimer?.cancel();
+    setState(() {
+      _outgoing = old;
+      _current = next;
+      _next = null;
+    });
+    old?.deck?.player.pause();
+    next.deck?.player.play();
+    _started();
+    if (old == null || old.media.isHtml) {
+      _dropOutgoing(); // встроенный браузер растворять умеют не все системы
     } else {
-      _player.stop();
-      _schedule(Duration(seconds: custom ?? _defaultImageSeconds));
+      _fade.forward(from: 0);
+    }
+  }
+
+  void _started() {
+    _due = false;
+    _failures = 0;
+    _planEnd();
+  }
+
+  void _dropOutgoing() {
+    final old = _outgoing;
+    setState(() => _outgoing = null);
+    final deck = old?.deck;
+    if (deck != null) unawaited(_release(deck));
+    if (_prepareLater) {
+      _prepareLater = false;
+      _prepare();
+    }
+  }
+
+  Future<void> _release(_Deck deck) async {
+    await deck.player.stop();
+    final current = _current;
+    if (Platform.isAndroid && mounted && current?.deck != null) await _checkDecoder(current!);
+  }
+
+  /// Видео открывалось, пока аппаратный декодер был занят предыдущим, и могло достаться процессору.
+  /// Теперь декодер свободен: возвращаем видео на него и впредь не открываем два сразу.
+  Future<void> _checkDecoder(_Layer layer) async {
+    final p = layer.deck!.player.platform;
+    if (p is! NativePlayer || !_decoderChecked.add(layer.media.id)) return;
+    try {
+      final mode = await p.getProperty('hwdec');
+      if (mode == 'no' || await p.getProperty('hwdec-current') != 'no') return;
+      await p.setProperty('hwdec', 'no');
+      await p.setProperty('hwdec', mode);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted || !identical(_current, layer)) return;
+      final now = await p.getProperty('hwdec-current');
+      if (now.isNotEmpty && now != 'no') _singleDecoder = true;
+    } catch (e) {
+      debugPrint('Не удалось проверить декодер: $e');
     }
   }
 
   void _onHtmlFailed(Object error) {
     debugPrint('HTML не показан: $error');
     _htmlFailedAt = DateTime.now();
-    if (_current?.isHtml ?? false) _next();
+    final next = _next;
+    if (next != null && next.media.isHtml) {
+      _onFailed(next);
+    } else if (_current?.media.isHtml ?? false) {
+      _advance();
+    }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    for (final s in _subs) {
-      s.cancel();
+    for (final t in [_endTimer, _prepareTimer, _nextTimer, _settleTimer]) {
+      t?.cancel();
     }
-    _player.dispose();
+    _fade.dispose();
+    for (final d in _decks) {
+      d.dispose();
+    }
     super.dispose();
+  }
+
+  Widget _image(_Layer layer) {
+    // Декодируем сразу в размер экрана: фото с камеры иначе занимает сотни мегабайт.
+    final screen = View.of(context).physicalSize;
+    ImageProvider image = FileImage(layer.file);
+    if (!screen.isEmpty) {
+      image = ResizeImage(image, width: screen.width.ceil(), height: screen.height.ceil(), policy: ResizeImagePolicy.fit);
+    }
+    return Image(
+      image: image,
+      fit: BoxFit.contain,
+      width: double.infinity,
+      height: double.infinity,
+      gaplessPlayback: true,
+      frameBuilder: (_, child, frame, __) {
+        if (frame != null && !layer.ready) WidgetsBinding.instance.addPostFrameCallback((_) => _onReady(layer));
+        return child;
+      },
+      errorBuilder: (_, __, ___) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _onFailed(layer));
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
+  Widget _content(_Layer layer) {
+    final weather = layer.media.weather;
+    if (weather != null) return WeatherView(info: weather, forecast: widget.manifest.forecasts[weather.cityId]);
+    final deck = layer.deck;
+    if (deck != null) {
+      // Сон экрана выключает main.dart; остановка одного из видео не должна его вернуть.
+      return Video(controller: deck.video, controls: NoVideoControls, fill: Colors.black, wakelock: false);
+    }
+    return _image(layer);
   }
 
   @override
   Widget build(BuildContext context) {
-    final current = _current;
-    final file = _currentFile;
+    // Снизу вверх: следующий, текущий, уходящий.
+    final layers = [_next, _current, _outgoing].nonNulls.toList();
+    final html = layers.where((l) => l.media.isHtml).firstOrNull;
+    final htmlView = HtmlView(
+      key: const ValueKey('html'),
+      file: html?.file,
+      shown: html != null && !identical(html, _next),
+      onLoaded: () {
+        final next = _next;
+        if (next != null && next.media.isHtml) _settled(next);
+      },
+      onFailed: _onHtmlFailed,
+    );
     return ColoredBox(
       color: Colors.black,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Video(controller: _video, controls: NoVideoControls, fill: Colors.black),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 500),
-            child: current?.weather != null
-                ? WeatherView(
-                    key: ValueKey('weather-${current!.id}'),
-                    info: current.weather!,
-                    forecast: widget.manifest.forecasts[current.weather!.cityId],
-                  )
-                : (current != null && !current.isVideo && !current.isHtml && file != null)
-                ? Image.file(
-                    file,
-                    key: ValueKey(file.path),
-                    fit: BoxFit.contain,
-                    width: double.infinity,
-                    height: double.infinity,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                  )
-                : const SizedBox.shrink(key: ValueKey('none')),
-          ),
-          HtmlView(file: (current?.isHtml ?? false) ? file : null, onFailed: _onHtmlFailed),
+          if (html == null) htmlView,
+          for (final l in layers)
+            if (identical(l, html))
+              htmlView
+            else
+              FadeTransition(
+                key: l.key,
+                opacity: identical(l, _outgoing) ? ReverseAnimation(_fade) : kAlwaysCompleteAnimation,
+                child: ColoredBox(color: Colors.black, child: _content(l)),
+              ),
         ],
       ),
     );
