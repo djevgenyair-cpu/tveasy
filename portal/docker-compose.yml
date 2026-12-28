@@ -1,5 +1,6 @@
 # Портал лицензий в Docker / Synology Container Manager.
-# Данные (база и ключ подписи signing-key.pem) — в папке ./data рядом с этим файлом: делайте её резервную копию.
+# Данные (база и ключ подписи signing-key.pem) — в папке ./data рядом с этим файлом.
+# Каждую ночь в 03:30 портал сам кладёт целую копию в ./data/backups. Папку ./data копируйте ещё и на другой диск.
 services:
   portal:
     image: ghcr.io/djevgenyair-cpu/tveasy-portal:latest

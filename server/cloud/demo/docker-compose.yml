@@ -32,14 +32,14 @@ services:
       MIN_FREE_GB: "20" # новые серверы не создаются, если на диске меньше места
       TZ: Europe/Moscow
 
-  # Копии данных демо: каждую ночь и при каждом запуске этого контейнера.
-  backup:
-    <<: *image
-    container_name: tveasy-demo-backup
-    command: ["node", "src/cloud-backup.js"]
-    volumes:
-      - ./:/cloud
-    environment:
-      BACKUP_AT: "04:00"
-      BACKUP_KEEP_DAYS: "7"
-      TZ: Europe/Moscow
+  # Ночные копии на этом же диске выключены. Чтобы включить, уберите «# » в начале строк до пустой строки.
+  # backup:
+  #   <<: *image
+  #   container_name: tveasy-demo-backup
+  #   command: ["node", "src/cloud-backup.js"]
+  #   volumes:
+  #     - ./:/cloud
+  #   environment:
+  #     BACKUP_AT: "04:00"
+  #     BACKUP_KEEP_DAYS: "7"
+  #     TZ: Europe/Moscow
