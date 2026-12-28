@@ -20,6 +20,8 @@ import { CLOUD, OWN, cloudGb, cloudPrice, normalizeEmail, normalizeServerId } fr
  *
  * Свой сервер клиента (cloud: false в запросах) покупает экраны навсегда, add — сколько. Когда деньги пришли, портал сам выпускает ключ и
  * активирует его на этом сервере: дальше это обычный ключ, его можно перенести, отвязать и отозвать.
+ *
+ * О новых счетах, оплатах картой или по СБП и возвратах портал пишет продавцу. Письмо ждёт в notice, пока не уйдёт.
  */
 const API_URL = 'https://securepay.tinkoff.ru/v2';
 const DAY = 86_400_000;
@@ -31,6 +33,10 @@ const FAILED = ['CANCELED', 'DEADLINE_EXPIRED'];
 const SELLER = ['name', 'inn', 'ogrnip', 'address', 'bank', 'bik', 'account', 'corr', 'contacts'];
 /** Неоплаченных счетов на один сервер: номера счетов не должны расходоваться впустую. */
 const MAX_OPEN_INVOICES = 10;
+/** Столько дней портал пытается отправить письмо о платеже: потом оно уже не новость. */
+const NOTICE_DAYS = 3;
+/** Писем о счетах в час: счёт может запросить кто угодно, и поток писем испортил бы репутацию почты. Остальные уйдут позже. */
+const INVOICE_MAILS = 20;
 const REFUNDED = ['REFUNDED', 'PARTIAL_REFUNDED', 'REVERSED', 'PARTIAL_REVERSED'];
 
 export const paySettings = (env = process.env) => ({
@@ -73,7 +79,7 @@ const rub = (kopecks) => `${(kopecks / 100).toLocaleString('ru-RU')} ₽`;
 const ruDay = (day) => day.split('-').reverse().join('.');
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/ +/g, ' ').trim().slice(0, max);
 
-export function registerPayments(app, store, { page, esc, clock, publicUrl, settings = paySettings(), fetchImpl = globalThis.fetch }) {
+export function registerPayments(app, store, { page, esc, clock, publicUrl, notify = async () => false, mailFrom = null, settings = paySettings(), fetchImpl = globalThis.fetch }) {
   const { db, log, PortalError } = store;
   db.exec(`
     CREATE TABLE IF NOT EXISTS payments (
@@ -94,8 +100,10 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
   `);
   // У счёта есть номер и покупатель, у платежа картой они пустые. added — сколько экранов добавляется к действующей подписке
   // (displays тогда — сколько станет всего, add_until — до какого дня за них доплачено); у продления оба поля пустые.
+  // notice — о чём ещё не ушло письмо продавцу: invoice, paid или refunded, notice_at — когда это случилось.
   const cols = db.prepare('PRAGMA table_info(payments)').all().map((c) => c.name);
-  for (const [col, type] of [['number', 'INTEGER'], ['buyer', 'TEXT'], ['inn', 'TEXT'], ['kpp', 'TEXT'], ['added', 'INTEGER'], ['add_until', 'TEXT']]) {
+  for (const [col, type] of [['number', 'INTEGER'], ['buyer', 'TEXT'], ['inn', 'TEXT'], ['kpp', 'TEXT'], ['added', 'INTEGER'], ['add_until', 'TEXT'],
+    ['notice', 'TEXT'], ['notice_at', 'TEXT']]) {
     if (!cols.includes(col)) db.exec(`ALTER TABLE payments ADD COLUMN ${col} ${type}`);
   }
   const seller = () => Object.fromEntries(SELLER.map((k) => [k, db.prepare('SELECT value FROM settings WHERE key = ?').get(`seller_${k}`)?.value ?? '']));
@@ -104,7 +112,15 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
   const enabled = !!(settings.terminalKey && settings.password && /^https?:/.test(base));
   const test = settings.terminalKey.endsWith('DEMO');
   if (settings.terminalKey && !enabled) app.log.warn('Оплата через Т-Банк выключена: нужны TBANK_TERMINAL_KEY, TBANK_PASSWORD и PORTAL_URL');
-  store.payments = { enabled, test, receipt: settings.receipt, taxation: settings.taxation, tax: settings.tax };
+  store.payments = { enabled, test, receipt: settings.receipt, taxation: settings.taxation, tax: settings.tax, get mailTo() { return mailTo(); } };
+
+  /** Куда писать о платежах: адрес из настроек, пустой — не писать. Пока его не задавали — ящик, с которого портал шлёт письма. */
+  function mailTo() {
+    const saved = db.prepare("SELECT value FROM settings WHERE key = 'payments_mail'").get();
+    if (saved) return saved.value;
+    const own = normalizeEmail(/<([^<>]+)>\s*$/.exec(mailFrom ?? '')?.[1] ?? mailFrom);
+    return own && !isExampleEmail(own) ? own : '';
+  }
 
   const byId = (id) => db.prepare('SELECT * FROM payments WHERE id = ?').get(String(id));
   const today = () => new Date(clock()).toISOString().slice(0, 10);
@@ -229,6 +245,72 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
   /** Название товара в счёте и чеке. */
   const title = (p) => `${p.months ? 'Подписка на облачный сервер TVEasy' : 'Лицензия TVEasy для своего сервера'}: ${what(p)}`;
 
+  /** Ставит письмо продавцу в очередь. kind = null — письмо больше не нужно. */
+  const queueNotice = (id, kind) => db.prepare('UPDATE payments SET notice = ?, notice_at = ? WHERE id = ?').run(mailTo() ? kind : null, new Date(clock()).toISOString(), id);
+
+  function noticeText(p) {
+    const owner = store.serverOwner(p.server_id);
+    const who = p.buyer || owner?.name || p.email;
+    const [subject, first] = {
+      invoice: [`Выписан счёт № ${p.number} на ${rub(p.amount)}: ${who}`, `Клиент выписал счёт № ${p.number} на ${rub(p.amount)}. Когда деньги придут на расчётный счёт, нажмите «Деньги пришли» в разделе «Платежи».`],
+      paid: [`Оплата ${rub(p.amount)}: ${who}`, `Поступила оплата картой или по СБП: ${rub(p.amount)}. ${p.months ? 'Подписка уже обновлена' : 'Экраны уже добавлены'}, делать ничего не нужно.`],
+      refunded: [`Возврат ${rub(p.amount)}: ${who}`, `Банк сообщил о возврате по платежу на ${rub(p.amount)}. ${p.months ? 'Тариф не изменён' : 'Ключ не отозван'}: если нужно, сделайте это на портале.`],
+    }[p.notice];
+    const lines = [
+      first, test && !p.number ? 'Это тестовый платёж: деньги не списывались.' : null, '',
+      `За что: ${what(p)}`,
+      p.until && p.notice === 'paid' ? `Оплачено до: ${ruDay(p.until)}` : null,
+      p.buyer ? `Плательщик: ${p.buyer}, ИНН ${p.inn}` : null,
+      owner ? `Клиент: ${owner.name}, № ${owner.number}` : null,
+      `Почта: ${p.email}`, `Сервер: ${p.server_id}`,
+      base ? `\nПлатежи: ${base}/#payments` : null,
+    ];
+    return [subject, `${lines.filter((l) => l != null).join('\n')}\n\nTVEasy`];
+  }
+
+  const invoiceMails = [];
+  const retry = { tries: 0, next: 0, error: null };
+  let sending = false;
+  /** Отправляет ждущие письма по одному. При сбое почты повторяет через 1, 2, 4… минуты, но не реже раза в час. */
+  async function sendNotices() {
+    if (sending || clock() < retry.next) return;
+    sending = true;
+    try {
+      for (;;) {
+        const to = mailTo();
+        const now = clock();
+        while (invoiceMails.length && invoiceMails[0] <= now - 3_600_000) invoiceMails.shift();
+        const p = to && db.prepare(`SELECT * FROM payments WHERE notice IS NOT NULL AND notice_at > ? ${invoiceMails.length >= INVOICE_MAILS ? "AND notice != 'invoice'" : ''} ORDER BY notice_at LIMIT 1`)
+          .get(new Date(now - NOTICE_DAYS * DAY).toISOString());
+        if (!p) return;
+        const [subject, text] = noticeText(p);
+        let error = null;
+        try {
+          if (!(await notify(to, subject, text))) error = 'Почта портала не настроена';
+        } catch (e) {
+          error = e.message;
+        }
+        if (error) {
+          if (error !== retry.error) log('system', 'mail-fail', `«${subject}» → ${to}. ${error}`);
+          Object.assign(retry, { error, next: clock() + Math.min(60, 2 ** retry.tries) * 60_000, tries: retry.tries + 1 });
+          return;
+        }
+        Object.assign(retry, { tries: 0, next: 0, error: null });
+        if (p.notice === 'invoice') invoiceMails.push(now);
+        // Пока письмо уходило, платёж мог измениться: о новом событии нужно своё письмо.
+        db.prepare('UPDATE payments SET notice = NULL WHERE id = ? AND notice = ?').run(p.id, p.notice);
+      }
+    } finally {
+      sending = false;
+    }
+  }
+  /** Не ждёт почту: банк и клиент получают ответ сразу. */
+  const flushNotices = () => void sendNotices().catch((e) => app.log.error(e, 'письмо о платеже не отправлено'));
+  store.payments.retryMail = () => {
+    retry.next = 0;
+    flushNotices();
+  };
+
   /** Свой сервер: оплаченные экраны добавляет ключ. Если сервер за это время стал облачным, ключ ждёт своего сервера. */
   function addKey(p) {
     db.prepare("INSERT INTO servers (server_id, last_seen) VALUES (?, datetime('now')) ON CONFLICT(server_id) DO NOTHING").run(p.server_id);
@@ -245,6 +327,8 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
     db.exec('BEGIN IMMEDIATE');
     try {
       const p = byId(id);
+      // Счёт отмечает оплаченным сам продавец, письмо ему об этом не нужно.
+      if (p.status !== 'paid' && p.status !== 'refunded') queueNotice(id, p.number ? null : 'paid');
       if (p.status !== 'paid' && p.status !== 'refunded' && !p.months) addKey(p);
       else if (p.status !== 'paid' && p.status !== 'refunded') {
         const { displays, until } = termFor(p);
@@ -260,6 +344,7 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
       db.exec('ROLLBACK');
       throw e;
     }
+    flushNotices();
   }
 
   /** Состояние платежа от банка — из уведомления или GetState. */
@@ -274,6 +359,8 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
       // Срок сам не сокращается, ключ не отзывается: что делать после возврата, решает продавец.
       if (db.prepare("UPDATE payments SET status = 'refunded' WHERE id = ? AND status = 'paid'").run(p.id).changes) {
         log(`server:${p.server_id}`, 'payment-refund', `возврат по платежу ${rub(p.amount)}. ${p.months ? 'Тариф не изменён' : 'Ключ не отозван'}`);
+        queueNotice(p.id, 'refunded');
+        flushNotices();
       }
     } else if (FAILED.includes(Status)) {
       db.prepare("UPDATE payments SET status = 'failed' WHERE id = ? AND status = 'new'").run(p.id);
@@ -367,6 +454,8 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
         .run(id, serverId, displays, months, amount, email, new Date(clock()).toISOString(), buyer, inn, kpp, added, until);
       p = byId(id);
       log(`server:${serverId}`, 'invoice', `счёт № ${p.number}, ${buyer}, ${rub(amount)}, ${what(p)}`);
+      queueNotice(id, 'invoice');
+      flushNotices();
     }
     return { ok: true, number: p.number, amount: p.amount / 100, url: `${base || `${req.protocol}://${req.host}`}/pay/${p.id}/invoice.pdf` };
   });
@@ -429,8 +518,21 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
   });
   app.post('/api/admin/payments/:id/cancel', async (req) => {
     const p = openInvoice(req.params.id);
-    db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(p.id);
+    db.prepare("UPDATE payments SET status = 'failed', notice = NULL WHERE id = ?").run(p.id);
     log('admin', 'invoice-cancel', `счёт № ${p.number}, ${p.buyer}`);
+    return { ok: true };
+  });
+
+  // { to } — куда писать о платежах, пусто — не писать.
+  app.put('/api/admin/payment-mail', async (req) => {
+    const input = String(req.body?.to ?? '').trim();
+    const to = input ? normalizeEmail(input) : '';
+    if (to == null) throw new PortalError(400, 'Проверьте адрес почты');
+    if (isExampleEmail(to)) throw new PortalError(400, exampleEmailError(to));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('payments_mail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(to);
+    if (!to) db.prepare('UPDATE payments SET notice = NULL WHERE notice IS NOT NULL').run();
+    log('admin', 'payment-mail', to || 'выключены');
+    store.payments.retryMail();
     return { ok: true };
   });
 
@@ -470,10 +572,8 @@ export function registerPayments(app, store, { page, esc, clock, publicUrl, sett
       await check(p).catch((e) => app.log.warn(`Платёж ${p.id} не проверен: ${e.message}`));
     }
   }
-  if (enabled) {
-    const timer = setInterval(checkAll, CHECK_EVERY);
-    timer.unref();
-    app.addHook('onClose', async () => clearInterval(timer));
-  }
+  const timers = [setInterval(flushNotices, 60_000), enabled && setInterval(checkAll, CHECK_EVERY)].filter(Boolean);
+  for (const timer of timers) timer.unref();
+  app.addHook('onClose', async () => timers.forEach(clearInterval));
   return { checkAll };
 }
