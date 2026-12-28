@@ -111,6 +111,16 @@ export function openDb(file) {
       PRIMARY KEY (media_id, day)
     );
 
+    -- Свой HTML-код: запись в media с mime = text/html, файл — готовая страница, см. html-widget.js.
+    CREATE TABLE IF NOT EXISTS html_widgets (
+      media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      code         TEXT NOT NULL,
+      background   TEXT NOT NULL DEFAULT '#000000',
+      zoom         INTEGER NOT NULL DEFAULT 100,  -- масштаб, %
+      center       INTEGER NOT NULL DEFAULT 0,    -- 1 — фрагмент стоит по центру экрана
+      page_version INTEGER NOT NULL
+    );
+
     -- Виджет «Часы и погода»: запись в media (type = image, файл — обложка) и настройки, см. widgets.js.
     CREATE TABLE IF NOT EXISTS weather_widgets (
       media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,

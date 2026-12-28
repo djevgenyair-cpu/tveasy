@@ -29,7 +29,7 @@ class Api {
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
         // Что плеер умеет, кроме картинок и видео: без этого сервер такие элементы не пришлёт.
-        'X-Player-Features': 'weather',
+        'X-Player-Features': 'weather html',
       };
 
   Map<String, dynamic> _decode(http.Response r) {

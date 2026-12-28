@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -248,6 +249,7 @@ class _TveasyAppState extends State<TveasyApp> {
         }
         return WithNotice(
           notice: m.notice,
+          below: Platform.isLinux,
           child: PlaylistPlayer(key: ValueKey('${m.version}/${p.id}'), playlist: p, manifest: m, cache: c.cache),
         );
     }
