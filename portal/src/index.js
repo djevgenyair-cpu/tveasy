@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildPortal } from './app.js';
+import { scheduleBackups } from './backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(here, '..', 'data'));
@@ -10,7 +11,7 @@ if (!adminPassword) {
   adminPassword = crypto.randomBytes(9).toString('base64url');
   console.warn(`PORTAL_ADMIN_PASSWORD не задан. Пароль на этот запуск: ${adminPassword}`);
 }
-const { app, signingKey } = await buildPortal({
+const { app, store, signingKey } = await buildPortal({
   dataDir,
   adminLogin: String(process.env.PORTAL_ADMIN_LOGIN || 'admin').trim(),
   adminPassword,
@@ -19,3 +20,4 @@ const { app, signingKey } = await buildPortal({
 });
 app.log.info(`Открытый ключ проверки лицензий (для server/src/license-keys.js): ${signingKey.publicKey}`);
 await app.listen({ port: Number(process.env.PORT || 8090), host: process.env.HOST || '0.0.0.0' });
+scheduleBackups(store, dataDir, { at: process.env.BACKUP_AT, keepDays: process.env.BACKUP_KEEP_DAYS, log: app.log });

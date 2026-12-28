@@ -21,17 +21,17 @@ x-settings: &settings
   TZ: Europe/Moscow
 
 services:
-  # Копии данных всех клиентов: каждую ночь и при каждом запуске этого контейнера.
-  backup:
-    <<: *client
-    container_name: tveasy-backup
-    command: ["node", "src/cloud-backup.js"]
-    volumes:
-      - ./:/cloud
-    environment:
-      BACKUP_AT: "03:30"
-      BACKUP_KEEP_DAYS: "7"
-      TZ: Europe/Moscow
+  # Ночные копии на этом же диске выключены. Чтобы включить, уберите «# » в начале строк до пустой строки.
+  # backup:
+  #   <<: *client
+  #   container_name: tveasy-backup
+  #   command: ["node", "src/cloud-backup.js"]
+  #   volumes:
+  #     - ./:/cloud
+  #   environment:
+  #     BACKUP_AT: "03:30"
+  #     BACKUP_KEEP_DAYS: "7"
+  #     TZ: Europe/Moscow
 
   # ---------- клиент demo ----------
   demo:

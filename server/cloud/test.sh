@@ -16,7 +16,7 @@ wait_for() { for _ in $(seq 40); do curl -fsSk -o /dev/null "$@" 2>/dev/null && 
 
 # Второй клиент добавляется так, как написано в инструкции: копия блока demo с другим именем и портом.
 sed -e "s#ghcr.io/djevgenyair-cpu/tveasy-server:latest#$IMAGE#" -e 's/pull_policy: always/pull_policy: never/' \
-  "$HERE/docker-compose.yml" > "$NAS/docker-compose.yml"
+  -e '/^  # backup:/,/^$/s/^  # /  /' "$HERE/docker-compose.yml" > "$NAS/docker-compose.yml" # ночные копии включены, как в инструкции
 sed -n '/^  demo:/,$p' "$NAS/docker-compose.yml" | sed -e 's/demo/romashka/g' -e 's/8101/8102/' > "$DIR/block"
 cat "$DIR/block" >> "$NAS/docker-compose.yml"
 
