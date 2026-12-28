@@ -113,18 +113,27 @@
 }
 
 // Ссылки на скачивание ведут на последний выпуск. Если GitHub не ответил, остаются ссылки из HTML.
+// Пакет для macOS (data-late) может появиться позже остальных: до этого его ссылка ведёт на прежнюю версию.
 {
   // Номер репозитория, а не имя: он не меняется при переименовании.
-  fetch('https://api.github.com/repositories/1489800380/releases/latest')
+  fetch('https://api.github.com/repositories/1489800380/releases?per_page=10')
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
-    .then(({ tag_name: tag, assets }) => {
-      const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
-      if (!version) return;
+    .then((list) => {
+      const releases = list.flatMap(({ tag_name: tag, draft, prerelease, assets }) => {
+        const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+        return version && !draft && !prerelease ? [{ version, urls: new Map(assets.map((a) => [a.name, a.browser_download_url])) }] : [];
+      });
+      const url = (a, r) => r.urls.get(a.dataset.file.replace('{v}', r.version));
       const links = [...document.querySelectorAll('[data-file]')];
-      const urls = new Map(assets.map((a) => [a.name, a.browser_download_url]));
-      const files = links.map((a) => a.dataset.file.replace('{v}', version));
-      if (!files.every((f) => urls.has(f))) return;
-      links.forEach((a, i) => { a.href = urls.get(files[i]); });
+      const latest = releases.findIndex((r) => links.every((a) => 'late' in a.dataset || url(a, r)));
+      if (latest < 0) return;
+      const { version } = releases[latest];
+      for (const a of links) {
+        const release = releases.slice(latest).find((r) => url(a, r));
+        if (!release) continue;
+        a.href = url(a, release);
+        if (release.version !== version) a.nextElementSibling.textContent += `, пока версия ${release.version}`;
+      }
       document.getElementById('version').textContent = version;
     })
     .catch(() => {});

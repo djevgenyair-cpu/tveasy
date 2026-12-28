@@ -5,6 +5,9 @@ name: Release
 # Запуск — любой из способов (номер должен совпадать с VERSION):
 #   git tag v0.3.0 && git push origin v0.3.0
 #   git push origin HEAD:release/v0.3.0   (тег создастся сам)
+#
+# Выпуск не ждёт сборку для macOS: свободного Mac у GitHub может долго не быть. Пакет .pkg добавится
+# к выпуску сам. Если сборка macOS отменилась, не начавшись: Re-run failed jobs в этом же запуске.
 on:
   push:
     tags: ['v*']
@@ -33,6 +36,9 @@ jobs:
     with:
       require_release_key: true
     secrets: inherit
+  macos:
+    needs: version
+    uses: ./.github/workflows/player-macos.yml
   server:
     needs: version
     uses: ./.github/workflows/server-packages.yml
@@ -64,3 +70,19 @@ jobs:
           else
             gh release create "$TAG" upload/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md
           fi
+
+  publish-macos:
+    needs: [publish, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tveasy-player-macos
+          path: upload
+      - name: Add macOS package to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME##*/}"
+          TAG="${TAG#release-}"
+          gh release upload "$TAG" upload/*.pkg --clobber --repo "$GITHUB_REPOSITORY"
