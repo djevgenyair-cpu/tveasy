@@ -1,6 +1,6 @@
 import { createZip } from './zip.js';
 
-/** Шаблон меню на неделю (.xlsx) для Google Таблиц. Первый лист читает menu-parse.js, второй — подсказка человеку. */
+/** Шаблоны меню (.xlsx) для Google Таблиц: на неделю и с ценами. Первый лист читает menu-parse.js, второй — подсказка человеку. */
 
 const DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 const DISHES = [
@@ -25,15 +25,47 @@ const HELP = [
   'Названия дней недели не меняйте: по ним TVEasy находит меню.',
 ];
 
+
+const PRICE_HEAD = ['Раздел', 'Блюдо', 'Описание', 'Вес, г', 'Цена', 'Стоп'];
+const PRICES = [
+  ['Завтраки', 'Сырники со сметаной', 'творог, ванильный соус, ягоды', 220, 340],
+  ['Завтраки', 'Овсяная каша', 'на молоке, с мёдом и орехами', 250, 210],
+  ['Салаты', 'Цезарь с курицей', 'романо, пармезан, гренки', 230, 420],
+  ['Салаты', 'Греческий салат', 'фета, маслины, оливковое масло', 240, 380],
+  ['Супы', 'Борщ со сметаной', 'говядина, чесночная булочка', 350, 320],
+  ['Супы', 'Куриный суп с лапшой', '', 350, 260],
+  ['Горячее', 'Паста карбонара', 'бекон, сливки, пармезан', 300, 460],
+  ['Горячее', 'Котлета по-киевски', 'с картофельным пюре', 320, 490],
+  ['Десерты', 'Медовик', '', 140, 240],
+  ['Напитки', 'Капучино', '', '250 мл / 400 мл', '190 / 250'],
+  ['Напитки', 'Чай в чайнике', 'чёрный, зелёный, облепиховый', '500 мл', 280],
+  ['Напитки', 'Морс клюквенный', '', '300 мл', 150],
+];
+const PRICE_HELP = [
+  'Как пользоваться шаблоном',
+  '1. Откройте новую Google Таблицу: sheets.new',
+  '2. «Файл» → «Импортировать» → «Загрузка», выберите этот файл и «Заменить таблицу».',
+  '3. Замените примеры своими блюдами и ценами.',
+  '4. «Настройки доступа» → «Все, у кого есть ссылка» → «Читатель». Скопируйте ссылку и вставьте её в TVEasy.',
+  '',
+  'Как менять меню',
+  'Блюдо закончилось: выберите «стоп» в последнем столбце, и оно пропадёт с экрана. Появилось снова: очистите ячейку.',
+  'Разделы и блюда идут на экране в том же порядке, что и в таблице.',
+  'Описание и вес можно не заполнять. Две цены пишите через дробь: 190 / 250.',
+  'Если блюд много, меню само делится на несколько страниц, и они сменяют друг друга.',
+  'Чтобы показать на разных экранах разное (кухню и бар), сделайте в таблице два листа и добавьте в TVEasy ссылку на каждый.',
+  'Названия столбцов не меняйте: по ним TVEasy находит блюда и цены.',
+];
+
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PKG = 'http://schemas.openxmlformats.org/package/2006';
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-const cell = (r, c, v, s) => `<c r="${String.fromCharCode(65 + c)}${r}" s="${s}"${v ? ` t="inlineStr"><is><t>${esc(v)}</t></is></c>` : '/>'}`;
+const cell = (r, c, v, s) => `<c r="${String.fromCharCode(65 + c)}${r}" s="${s}"${typeof v === 'number' ? `><v>${v}</v></c>` : v ? ` t="inlineStr"><is><t>${esc(v)}</t></is></c>` : '/>'}`;
 const row = (r, height, cells) => `<row r="${r}" ht="${height}" customHeight="1">${cells.join('')}</row>`;
-const sheet = (cols, rows, pane = '') => `${XML}<worksheet xmlns="${MAIN}">${pane}<cols>${cols
-  .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.join('')}</sheetData></worksheet>`;
+const sheet = (cols, rows, pane = '', extra = '') => `${XML}<worksheet xmlns="${MAIN}">${pane}<cols>${cols
+  .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.join('')}</sheetData>${extra}</worksheet>`;
 
 /** Даты пн–пт этой недели, а в выходные — следующей: «28.12-01.01». */
 function weekRange(now) {
@@ -61,7 +93,21 @@ export async function menuTemplate(now = new Date()) {
     row(1, 30, [cell(1, 0, weekRange(now), 2), ...DAYS.map((d, i) => cell(1, i + 1, d, 1))]),
     ...DISHES.map((r, i) => row(i + 2, 30, r.map((v, c) => cell(i + 2, c, v, c ? 4 : 3)))),
   ], '<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>');
-  const help = sheet([110], HELP.map((v, i) => row(i + 1, 24, [cell(i + 1, 0, v, /^(Как|Что)/.test(v) ? 5 : 6)])));
+  return workbook(menu, HELP, now);
+}
+
+export async function priceTemplate(now = new Date()) {
+  const menu = sheet([18, 32, 44, 18, 14, 12], [
+    row(1, 30, PRICE_HEAD.map((v, c) => cell(1, c, v, 1))),
+    ...PRICES.map((r, i) => row(i + 2, 30, PRICE_HEAD.map((_, c) => cell(i + 2, c, r[c] ?? '', c ? 4 : 3)))),
+  ], '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+  '<dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="F2:F400"><formula1>"стоп"</formula1></dataValidation></dataValidations>');
+  return workbook(menu, PRICE_HELP, now);
+}
+
+/** Книга из листа «Меню» и листа с подсказкой. */
+async function workbook(menu, lines, now) {
+  const help = sheet([110], lines.map((v, i) => row(i + 1, 24, [cell(i + 1, 0, v, /^(Как|Что)/.test(v) ? 5 : 6)])));
   const files = {
     '[Content_Types].xml': `${XML}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[
       ['workbook', 'sheet.main'], ['worksheets/sheet1', 'worksheet'], ['worksheets/sheet2', 'worksheet'], ['styles', 'styles'],

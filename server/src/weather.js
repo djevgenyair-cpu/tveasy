@@ -90,7 +90,7 @@ export function parseForecast(json, city) {
 }
 
 export function createWeather({ db, version = '0', now = () => Date.now() }) {
-  const userAgent = process.env.WEATHER_USER_AGENT || `signage-server/${version}`;
+  const userAgent = process.env.WEATHER_USER_AGENT || `TVEasy/${version} https://tveasy.ru`;
   const get = (id) => db.prepare('SELECT * FROM weather WHERE city_id = ?').get(id);
   const running = new Map(); // город → запрос, который уже идёт
 

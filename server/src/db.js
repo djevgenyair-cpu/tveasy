@@ -86,7 +86,8 @@ export function openDb(file) {
       expires_at  TEXT NOT NULL
     );
 
-    -- Меню из Google Таблицы: запись в media (type = image) и готовая картинка на каждый день, см. sheets.js.
+    -- Меню из Google Таблицы: запись в media (type = image) и готовые картинки — на каждый день недели
+    -- или, у меню с ценами, на каждую страницу. См. sheets.js.
     CREATE TABLE IF NOT EXISTS sheets (
       media_id    INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
       url         TEXT NOT NULL,
@@ -103,7 +104,7 @@ export function openDb(file) {
     );
     CREATE TABLE IF NOT EXISTS sheet_days (
       media_id INTEGER NOT NULL REFERENCES sheets(media_id) ON DELETE CASCADE,
-      day      INTEGER NOT NULL,               -- 1 = пн … 7 = вс
+      day      INTEGER NOT NULL,               -- 1 = пн … 7 = вс; у меню с ценами — номер страницы
       filename TEXT NOT NULL,
       size     INTEGER NOT NULL,
       sha256   TEXT NOT NULL,
@@ -153,6 +154,11 @@ export function openDb(file) {
     // Вложенные папки: parent_id = NULL — папка верхнего уровня.
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
     if (!cols.includes('parent_id')) db.exec(`ALTER TABLE ${t} ADD COLUMN parent_id INTEGER REFERENCES ${t}(id) ON DELETE SET NULL`);
+  }
+  const sheetCols = db.prepare('PRAGMA table_info(sheets)').all().map((c) => c.name);
+  if (!sheetCols.includes('kind')) {
+    // week — блюда по дням недели, price — полное меню с разделами и ценами.
+    db.exec("ALTER TABLE sheets ADD COLUMN kind TEXT NOT NULL DEFAULT 'week'");
   }
   const displayCols = db.prepare('PRAGMA table_info(displays)').all().map((c) => c.name);
   if (!displayCols.includes('playlist_id')) {
