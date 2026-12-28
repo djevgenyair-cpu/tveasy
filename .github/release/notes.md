@@ -43,7 +43,7 @@
 | `tveasy-player_*_amd64.deb` | **Debian 12/13, Ubuntu 24.04+ (x86-64).** `sudo apt install ./tveasy-player_*_amd64.deb` |
 | `tveasy-player_*_arm64.deb` | **Debian 12/13, Ubuntu 24.04+, Raspberry Pi OS 64-bit (ARM64)** |
 | `tveasy-player-linux-*.tar.gz` | Linux amd64/arm64, архив без установки (нужны `libmpv2` и `libwebkit2gtk-4.1-0`) |
-| `tveasy-player-*.pkg` | **macOS 12+ (Intel и Apple Silicon).** Установщик плеера вместе со сторожем |
+| `tveasy-player-*.pkg` | **macOS 12+ (Intel и Apple Silicon).** Установщик плеера вместе со сторожем. Если файла ещё нет, он появится здесь позже |
 | `tveasy-player-*.apk` | **Android TV и Android-приставки.** Режим киоска — см. README |
 
 **Сторож.** Плеер запускается при входе в систему и перезапускается, если его закрыли, он упал
