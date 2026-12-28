@@ -120,6 +120,7 @@ jobs:
           su -s /bin/sh tveasy -c "ADMIN_LOGIN=$ADMIN_LOGIN ADMIN_PASSWORD=$ADMIN_PASSWORD PORT=8080 DATA_DIR=/var/lib/tveasy-server /opt/tveasy-server/node/bin/node src/index.js" > /tmp/server.log 2>&1 &
           for i in $(seq 30); do curl -fsS -o /dev/null http://localhost:8080/ && break; sleep 1; done
           curl -fsS -H 'content-type: application/json' -d "{\"login\":\"ci-admin\",\"password\":\"ci-pass-1\"}" http://localhost:8080/api/admin/login >/dev/null || { cat /tmp/server.log; exit 1; }
+          ./node/bin/node src/shrink-image.js src/weather-cover.jpg /tmp/screen.jpg || { echo "::error::библиотека для картинок не работает"; exit 1; }
           echo "OK: ${{ matrix.image }} ${{ matrix.arch }}"
 
   windows:
@@ -144,6 +145,8 @@ jobs:
           Push-Location "$stage\server"
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           Remove-Item package-lock.json
+          & "$stage\node.exe" src/shrink-image.js src/weather-cover.jpg "$env:RUNNER_TEMP\screen.jpg"
+          if ($LASTEXITCODE -ne 0) { throw 'библиотека для картинок не работает' }
           Pop-Location
           "STAGE=$stage" >> $env:GITHUB_ENV
       - name: Build installer
