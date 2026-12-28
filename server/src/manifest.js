@@ -27,7 +27,7 @@ export function buildManifest(db, display) {
     const p = getPlaylist.get(id);
     return { id: p.id, name: p.name, items: getItems.all(id).map((i) => ({ ...i })) };
   });
-  // Плейлисты с меню из таблицы превращаются в отдельные плейлисты на каждый день недели.
+  // Меню из таблицы заменяется готовыми картинками; плейлист с меню на неделю становится отдельным на каждый день.
   const { playlists, schedules, sheetMedia } = splitByDays(db, source, rules);
 
   const mediaIds = [...new Set(playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
