@@ -64,9 +64,15 @@ class LocalPages {
 /// Встроенный браузер один на всё время показа: новый на каждый круг плейлиста копил бы память, а экран
 /// работает неделями. Между показами в нём пустая страница, чтобы код не выполнялся за другими файлами.
 class HtmlView extends StatefulWidget {
-  const HtmlView({super.key, required this.file, required this.onFailed});
+  const HtmlView({super.key, required this.file, required this.shown, required this.onLoaded, required this.onFailed});
 
   final File? file;
+
+  /// Страница уже на экране. Пока нет, она загружается под предыдущим файлом.
+  final bool shown;
+
+  /// Страница загрузилась, её можно показывать.
+  final VoidCallback onLoaded;
 
   /// Встроенного браузера на устройстве нет или он не запустился.
   final void Function(Object error) onFailed;
@@ -121,13 +127,21 @@ class _HtmlViewState extends State<HtmlView> {
     });
   }
 
-  static Future<WebViewController> _create() async {
+  Future<WebViewController> _create() async {
     final c = WebViewController();
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     try {
       await c.setBackgroundColor(const Color(0xFF000000));
     } catch (_) {
       // Умеют не все системы: до загрузки мелькнёт белый фон.
+    }
+    try {
+      await c.setNavigationDelegate(NavigationDelegate(onPageFinished: (url) {
+        final file = widget.file;
+        if (mounted && file != null && Uri.tryParse(url)?.pathSegments.lastOrNull == file.uri.pathSegments.last) widget.onLoaded();
+      }));
+    } catch (e) {
+      debugPrint('Окончание загрузки страницы не отслеживается: $e');
     }
     return c;
   }
@@ -136,6 +150,8 @@ class _HtmlViewState extends State<HtmlView> {
   Widget build(BuildContext context) {
     final c = _controller;
     if (c == null || widget.file == null) return const SizedBox.shrink();
+    // На Linux браузер всегда поверх окна: раньше времени он закрыл бы предыдущий файл.
+    if (Platform.isLinux && !widget.shown) return const SizedBox.shrink();
     return ExcludeFocus(child: IgnorePointer(child: SizedBox.expand(child: WebViewWidget(controller: c))));
   }
 }
