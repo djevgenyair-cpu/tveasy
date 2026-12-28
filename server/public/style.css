@@ -791,6 +791,11 @@ dialog#sheet-dlg, dialog#widget-dlg { width: min(94vw, 1040px); }
 .sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
 .sheet-fields { display: grid; gap: 14px; align-content: start; }
 .sheet-fields p { margin: -6px 0 0; }
+.sheet-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sheet-kinds label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-strong); border-radius: 12px; cursor: pointer; }
+.sheet-kinds label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.sheet-kinds input { flex: none; margin-top: 3px; }
+.sheet-kinds label > span { display: grid; gap: 2px; min-width: 0; font-size: 14.5px; line-height: 1.3; }
 .sheet-tpl { display: grid; gap: 8px; justify-items: start; }
 .sheet-fields .sheet-tpl p { margin: 0; }
 .sheet-two { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }

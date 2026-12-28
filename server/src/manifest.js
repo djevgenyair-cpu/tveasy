@@ -31,7 +31,7 @@ export function buildManifest(db, display, { weather, features = [] } = {}) {
     const p = getPlaylist.get(id);
     return { id: p.id, name: p.name, items: getItems.all(id).map((i) => ({ ...i })) };
   });
-  // Плейлисты с меню из таблицы превращаются в отдельные плейлисты на каждый день недели.
+  // Меню из таблицы заменяется готовыми картинками; плейлист с меню на неделю становится отдельным на каждый день.
   const split = splitByDays(db, source, rules);
   const { sheetMedia } = split;
 

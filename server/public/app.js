@@ -55,6 +55,12 @@ function startDownload(url) {
   a.remove();
 }
 const downloadFile = (id) => startDownload(`${fileUrl(id)}&download=1`);
+/** Несколько файлов одним архивом. */
+async function downloadZip(ids) {
+  const r = await api('/media/zip', { method: 'POST', body: { ids } });
+  startDownload(`/api/admin/media/zip/${r.key}?t=${encodeURIComponent(token)}`);
+  return r;
+}
 const options = (list, selected, empty) =>
   (empty ? `<option value="">${esc(empty)}</option>` : '') +
   list.map((x) => `<option value="${x.id}" ${x.id === selected ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -272,7 +278,7 @@ function openPreview(m) {
   const img = $('#preview-body img');
   if (img) img.onload = () => ($('#preview-meta').textContent = `${meta.join(' · ')} · ${img.naturalWidth}×${img.naturalHeight}`);
   if (m.sheet) {
-    $('#preview-body').insertAdjacentHTML('afterbegin', dayTabs(m.sheet.days, m.sheet.today));
+    $('#preview-body').insertAdjacentHTML('afterbegin', dayTabs(m.sheet.days, m.sheet.today, m.sheet.kind));
     bindDayTabs($('#preview-body'), (day) => (img.src = `${fileUrl(m.id)}&day=${day}`));
   }
   if (m.widget) {
@@ -289,8 +295,12 @@ function openPreview(m) {
 }
 
 // ---------------- Меню из Google Таблицы ----------------
-const dayTabs = (days, current) => `<div class="day-tabs" role="group" aria-label="День недели">${days
-  .map((d) => `<button type="button" class="secondary" data-day="${d}" aria-pressed="${d === current}">${DAY_NAMES[d]}</button>`).join('')}</div>`;
+const isPriceMenu = (m) => m?.sheet?.kind === 'price';
+/** Сколько картинок подряд покажет плеер: у меню с ценами — по одной на страницу. */
+const screensOf = (m) => (isPriceMenu(m) ? m.sheet.days.length : 1);
+/** Кнопки дней недели, а у меню с ценами — страниц (одна страница — без кнопок). */
+const dayTabs = (days, current, kind) => (kind === 'price' && days.length < 2 ? '' : `<div class="day-tabs" role="group" aria-label="${kind === 'price' ? 'Страница' : 'День недели'}">${days
+  .map((d) => `<button type="button" class="secondary" data-day="${d}" aria-pressed="${d === current}">${kind === 'price' ? `Стр. ${d}` : DAY_NAMES[d]}</button>`).join('')}</div>`);
 function bindDayTabs(root, onDay) {
   root.querySelectorAll('[data-day]').forEach((b) => (b.onclick = () => {
     root.querySelectorAll('[data-day]').forEach((x) => x.setAttribute('aria-pressed', x === b));
@@ -300,7 +310,7 @@ function bindDayTabs(root, onDay) {
 
 /** Строка под именем в «Медиа»: дни, обновление и что не так. */
 function sheetNote(s) {
-  return `<div class="muted small">меню из Google Таблицы · ${s.days.map((d) => DAY_NAMES[d]).join(', ')} · проверено ${fmtDateTime(s.checkedAt)}</div>
+  return `<div class="muted small">меню из Google Таблицы · ${s.kind === 'price' ? `страниц: ${s.days.length}` : s.days.map((d) => DAY_NAMES[d]).join(', ')} · проверено ${fmtDateTime(s.checkedAt)}</div>
     ${s.error ? `<div class="expired-note">${esc(s.error)}. На экранах последнее загруженное меню.</div>` : ''}
     ${s.old ? `<div class="sheet-old">В таблице даты прошлой недели (${esc(s.week)}). ${s.hideOld ? 'Меню скрыто, пока их не обновят.' : 'Меню показывается по дням недели.'}</div>` : ''}`;
 }
@@ -308,26 +318,32 @@ function sheetNote(s) {
 /** Окно подключения таблицы или правки меню m. Возвращает true, если сохранили. */
 function sheetDialog({ m = null, folderId = null } = {}) {
   const dlg = $('#sheet-dlg');
-  const s = m?.sheet ?? { url: '', title: 'Бизнес-ланч', note: '', orientation: 'landscape', theme: 'dark', hideOld: false };
+  const NAMES = { price: 'Меню', week: 'Бизнес-ланч' };
+  const s = m?.sheet ?? { kind: 'price', url: '', title: NAMES.price, note: '', orientation: 'landscape', theme: 'dark', hideOld: false };
   const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
   dlg.innerHTML = `<form class="sheet-form">
     <h3>${m ? 'Меню из Google Таблицы' : 'Добавить меню из Google Таблицы'}</h3>
     <div class="sheet-cols">
       <div class="sheet-fields">
+        <div class="sheet-kinds" role="radiogroup" aria-label="Вид меню">
+          ${[['price', 'Меню с ценами', 'Разделы, блюда и цены'], ['week', 'Меню на неделю', 'Свои блюда на каждый день']].map(([v, name, hint]) => `
+          <label><input type="radio" name="kind" value="${v}" ${v === s.kind ? 'checked' : ''}><span><b>${name}</b><span class="muted small">${hint}</span></span></label>`).join('')}
+        </div>
         <label class="fld"><span>Ссылка на таблицу</span><input name="url" type="url" required autocomplete="off" placeholder="https://docs.google.com/spreadsheets/…" value="${esc(s.url)}"></label>
         <p class="muted small">В таблице откройте «Настройки доступа» и выберите «Все, у кого есть ссылка» — «Читатель».</p>
         <div class="sheet-tpl">
           <button type="button" class="secondary" data-tpl>${ic('download')} Скачать шаблон</button>
           <p class="muted small">Нет таблицы? Создайте новую в Google Таблицах, выберите «Файл» → «Импортировать» и загрузите шаблон.</p>
+          <p class="muted small" data-only="price">Блюдо закончилось? Поставьте в таблице отметку «стоп», и оно пропадёт с экрана.</p>
         </div>
-        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(m?.name ?? 'Бизнес-ланч')}"></label>
+        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(m?.name ?? NAMES.price)}"></label>
         <label class="fld"><span>Заголовок на экране</span><input name="title" maxlength="60" autocomplete="off" value="${esc(s.title)}"></label>
-        <label class="fld"><span>Подпись под днём недели</span><input name="note" maxlength="120" autocomplete="off" placeholder="Например: 450 ₽, с 12:00 до 16:00" value="${esc(s.note)}"></label>
+        <label class="fld"><span data-note></span><input name="note" maxlength="120" autocomplete="off" value="${esc(s.note)}"></label>
         <div class="sheet-two">
           <label class="fld"><span>Экран</span><select name="orientation">${opt('landscape', 'Горизонтальный', s.orientation)}${opt('portrait', 'Вертикальный', s.orientation)}</select></label>
           <label class="fld"><span>Оформление</span><select name="theme">${opt('dark', 'Тёмное', s.theme)}${opt('light', 'Светлое', s.theme)}</select></label>
         </div>
-        <label class="sheet-check"><input type="checkbox" name="hideOld" ${s.hideOld ? 'checked' : ''}><span>Не показывать меню, если даты недели в таблице уже прошли</span></label>
+        <label class="sheet-check" data-only="week"><input type="checkbox" name="hideOld" ${s.hideOld ? 'checked' : ''}><span>Не показывать меню, если даты недели в таблице уже прошли</span></label>
       </div>
       <div class="sheet-view" data-view aria-live="polite"><p class="muted">Вставьте ссылку, и здесь появится меню.</p></div>
     </div>
@@ -341,6 +357,16 @@ function sheetDialog({ m = null, folderId = null } = {}) {
   const box = $('[data-view]', dlg);
   const err = $('[data-err]', dlg);
   const body = () => ({ ...Object.fromEntries(new FormData(form)), hideOld: form.hideOld.checked });
+  /** Подписи и поля, которые нужны только одному виду меню. Имя и заголовок меняются, пока их не правили. */
+  const applyKind = (was) => {
+    const kind = form.kind.value;
+    dlg.querySelectorAll('[data-only]').forEach((el) => (el.hidden = el.dataset.only !== kind));
+    $('[data-note]', dlg).textContent = kind === 'price' ? 'Подпись справа от заголовка' : 'Подпись под днём недели';
+    form.note.placeholder = kind === 'price' ? 'Например: кухня с 9:00 до 22:00' : 'Например: 450 ₽, с 12:00 до 16:00';
+    if (was && !m) for (const f of [form.elements.name, form.title]) if (f.value === NAMES[was]) f.value = NAMES[kind];
+  };
+  let kindNow = s.kind;
+  applyKind();
   let day = null;
   let run = 0;
   let timer = null;
@@ -352,7 +378,8 @@ function sheetDialog({ m = null, folderId = null } = {}) {
       const p = await api('/sheets/preview', { method: 'POST', body: { ...body(), day } });
       if (n !== run) return;
       err.textContent = '';
-      box.innerHTML = `${dayTabs(p.days, p.day)}<img src="${p.image}" alt="Меню на выбранный день">
+      box.innerHTML = `${dayTabs(p.days, p.day, p.kind)}<img src="${p.image}" alt="Так меню выглядит на экране">
+        ${p.stopped ? `<p class="muted small">Скрыто с отметкой «стоп»: ${p.stopped}</p>` : ''}
         ${p.old ? `<p class="sheet-old">В таблице даты прошлой недели (${esc(p.week)}).</p>` : ''}`;
       bindDayTabs(box, (d) => { day = d; show(); });
     } catch (e) {
@@ -365,6 +392,7 @@ function sheetDialog({ m = null, folderId = null } = {}) {
   };
   form.oninput = (e) => {
     if (['name', 'hideOld'].includes(e.target.name)) return;
+    if (e.target.name === 'kind') { applyKind(kindNow); kindNow = form.kind.value; day = null; }
     clearTimeout(timer);
     timer = setTimeout(show, 500);
   };
@@ -383,7 +411,7 @@ function sheetDialog({ m = null, folderId = null } = {}) {
         btn.disabled = false;
       }
     };
-    $('[data-tpl]', dlg).onclick = () => startDownload(`/api/admin/sheets/template?t=${encodeURIComponent(token)}`);
+    $('[data-tpl]', dlg).onclick = () => startDownload(`/api/admin/sheets/template?kind=${form.kind.value}&t=${encodeURIComponent(token)}`);
     $('[data-cancel]', dlg).onclick = () => dlg.close();
     dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
     dlg.showModal();
@@ -1545,7 +1573,7 @@ async function viewMedia(view) {
   if (uploadReport) { upPaintTotal(upBox, uploadReport, { final: true }); bindHide(); }
   const newEntries = (files) => files.map((f) => ({ file: f, name: f.name, status: 'wait', progress: 0, note: '' }));
   pageActions(`<input type="file" id="files" multiple accept="image/*,video/*" hidden>
-    <button class="secondary" id="add-sheet" title="Меню на каждый день недели из вашей таблицы">${ic('table')} Google Таблица</button>
+    <button class="secondary" id="add-sheet" title="Меню с ценами или бизнес-ланчи из вашей таблицы">${ic('table')} Google Таблица</button>
     <button class="secondary" id="add-widget" title="Часы, дата и прогноз погоды">${ic('weather')} Виджет</button>
     <button id="upload" title="${esc(curFolder ? `В папку «${tree.path(curFolder.id)}»` : 'В библиотеку, без папки')}">${ic('upload')} Загрузить файлы</button>`);
   $('#add-sheet').onclick = safe(async () => {
@@ -1740,10 +1768,10 @@ async function viewMedia(view) {
     });
     $('#bulk-dl', view).onclick = safe(async () => {
       const chosen = ids.filter((x) => mediaSelected.has(x));
-      if (chosen.length === 1) return downloadFile(chosen[0]);
-      const r = await api('/media/zip', { method: 'POST', body: { ids: chosen } });
-      startDownload(`/api/admin/media/zip/${r.key}?t=${encodeURIComponent(token)}`);
-      const lost = chosen.length - r.files;
+      // Меню на несколько страниц — это несколько картинок, они скачиваются архивом.
+      if (chosen.length === 1 && screensOf(media.find((m) => m.id === chosen[0])) === 1) return downloadFile(chosen[0]);
+      const r = await downloadZip(chosen);
+      const lost = media.reduce((n, m) => n + (chosen.includes(m.id) ? screensOf(m) : 0), 0) - r.files;
       toast(`Скачивается архив · файлов: ${r.files} · ${fmtSize(r.size)}${lost ? ` · не найдено на сервере: ${lost}` : ''}`);
     });
     const bulkExp = $('#bulk-exp', view);
@@ -1800,7 +1828,7 @@ async function viewMedia(view) {
       $('#mfolders', view).classList.remove('drop-hint');
     };
     const dl = $('[data-dl]', tr); // у виджета нет файла
-    if (dl) dl.onclick = () => downloadFile(m.id);
+    if (dl) dl.onclick = safe(() => (screensOf(m) > 1 ? downloadZip([m.id]) : downloadFile(m.id)));
     $('[data-del]', tr).onclick = safe(async () => {
       if (!(await askConfirm('Удалить файл?', { text: 'Он пропадёт из всех плейлистов.' }))) return;
       await api(`/media/${tr.dataset.id}`, { method: 'DELETE' });
@@ -1940,14 +1968,14 @@ function pickMedia({ media, folders, title }) {
   const visible = () => media.filter((m) =>
     (pickerFolder === 'all' || (pickerFolder === 'none' ? m.folderId == null : pickerIds.has(m.folderId))) &&
     (!search || m.name.toLocaleLowerCase('ru').includes(search))).sort(MEDIA_SORTS[pickerSort].cmp);
-  const lenLabel = (m) => (m.widget ? 'виджет' : m.sheet ? 'меню из таблицы' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
+  const lenLabel = (m) => (m.widget ? 'виджет' : m.sheet ? `меню из таблицы${screensOf(m) > 1 ? ` · страниц: ${screensOf(m)}` : ''}` : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
   const summary = () => {
     const n = selected.length;
     let total = 0, unknown = false;
     const imgDur = Number($('[data-imgdur]', dlg).value) || IMAGE_DEFAULT_SEC;
     for (const id of selected) {
       const m = media.find((x) => x.id === id);
-      if (m.type === 'image') total += imgDur;
+      if (m.type === 'image') total += imgDur * screensOf(m);
       else if (videoDurations.has(id)) total += videoDurations.get(id);
       else unknown = true;
     }
@@ -2388,17 +2416,19 @@ async function viewPlaylists(view) {
 
   /** Старт каждого файла от начала цикла и общая длительность плейлиста. */
   const timing = () => {
+    const mediaById = new Map(allMedia.map((m) => [m.id, m]));
     let t = 0;
     let unknown = false;
     editor.querySelectorAll('tr[data-i]').forEach((tr) => {
       const it = items[Number(tr.dataset.i)];
       if (!it) return;
       $('[data-start]', tr).textContent = unknown ? '—' : fmtClock(t);
+      const screens = screensOf(mediaById.get(it.mediaId));
       const len = it.type === 'video' ? videoDurations.get(it.mediaId) : null;
-      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : '';
+      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : screens > 1 ? `меню, страниц: ${screens} · время показа — для каждой` : '';
       const d = it.duration ?? (it.type === 'image' ? IMAGE_DEFAULT_SEC : len);
       if (d == null) unknown = true;
-      else t += d;
+      else t += d * screens;
     });
     const total = $('#pl-total', editor);
     if (total) {
