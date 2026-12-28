@@ -35,7 +35,7 @@ const norm = (s) => String(s ?? '').trim().toLocaleLowerCase('ru');
 const nameTaken = (rows, name, exceptId = null) => rows.some((r) => r.id !== exceptId && norm(r.name) === norm(name));
 
 export default async function adminRoutes(app, { ctx }) {
-  const { db, auth, license, excess, subscription, pairing, storage, sheets, weather, widgets, html, mediaDir } = ctx;
+  const { db, auth, license, excess, subscription, pairing, storage, sheets, screenCopies, weather, widgets, html, mediaDir } = ctx;
   const pairedCount = () => db.prepare('SELECT count(*) AS n FROM displays WHERE paired = 1').get().n;
   const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s ?? '').trim());
 
@@ -573,6 +573,7 @@ export default async function adminRoutes(app, { ctx }) {
     const r = db
       .prepare('INSERT INTO media (name, type, filename, mime, size, sha256, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(name, type, filename, file.mimetype, size, hash.digest('hex'), folderId);
+    if (type === 'image') screenCopies.run(req.log).catch((e) => req.log.error(e)); // загрузка этого не ждёт
     return { id: Number(r.lastInsertRowid) };
   }
 
@@ -636,19 +637,19 @@ export default async function adminRoutes(app, { ctx }) {
     const inPlaylists = db
       .prepare(`SELECT count(DISTINCT playlist_id) AS n FROM playlist_items WHERE media_id IN (${rows.map(() => '?').join(',') || 'NULL'})`)
       .get(...rows.map((r) => r.id)).n;
-    const menuFiles = rows.flatMap((r) => sheets.files(r.id));
+    const extraFiles = rows.flatMap((r) => [...sheets.files(r.id), ...screenCopies.files(r.id)]);
     tx(db, () => {
       const del = db.prepare('DELETE FROM media WHERE id = ?');
       for (const r of rows) del.run(r.id);
     });
-    for (const f of [...rows.map((r) => r.filename), ...menuFiles]) fs.rmSync(path.join(mediaDir, f), { force: true });
+    for (const f of [...rows.map((r) => r.filename), ...extraFiles]) fs.rmSync(path.join(mediaDir, f), { force: true });
     return { deleted: rows.length, playlistsAffected: inPlaylists };
   });
 
   app.delete('/media/:id', async (req) => {
     const m = db.prepare('SELECT filename FROM media WHERE id = ?').get(id(req));
     if (!m) throw notFound();
-    const files = [m.filename, ...sheets.files(id(req))];
+    const files = [m.filename, ...sheets.files(id(req)), ...screenCopies.files(id(req))];
     db.prepare('DELETE FROM media WHERE id = ?').run(id(req));
     for (const f of files) fs.rmSync(path.join(mediaDir, f), { force: true });
     return { ok: true };

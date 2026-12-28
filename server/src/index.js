@@ -11,6 +11,7 @@ import { createExcess } from './excess.js';
 import { removeExpired } from './expiry.js';
 import { startDiscovery } from './discovery.js';
 import { createPairing } from './pairing.js';
+import { createScreenCopies } from './screen-copy.js';
 import { createStorage } from './storage.js';
 import { createSheets } from './sheets.js';
 import { createHtmlWidgets } from './html-widget.js';
@@ -43,6 +44,7 @@ const ctx = {
   excess: createExcess({ db, license }),
   subscription: createSubscription({ license }),
   storage: createStorage({ db, license, mediaDir: MEDIA_DIR }),
+  screenCopies: createScreenCopies({ db, mediaDir: MEDIA_DIR }),
   sheets: createSheets({ db, mediaDir: MEDIA_DIR }),
   html: createHtmlWidgets({ db, mediaDir: MEDIA_DIR }),
   weather,
@@ -77,6 +79,9 @@ const sweepExpired = () => {
 };
 sweepExpired();
 setInterval(sweepExpired, 60_000).unref();
+
+// Большие картинки, загруженные до обновления сервера. Новые обрабатываются сразу после загрузки.
+setTimeout(() => ctx.screenCopies.run(app.log).catch((e) => app.log.error(e)), 5_000).unref();
 
 // Меню из Google Таблиц: раз в две минуты сервер проверяет, не изменились ли таблицы.
 const refreshSheets = () => ctx.sheets.refreshAll(app.log).catch((e) => app.log.error(e));

@@ -56,6 +56,7 @@ jobs:
               console.log("автопоиск:", m.toString()); clearTimeout(t); s.close(); });
             s.bind(() => { s.setBroadcast(true); s.send("SIGNAGE_DISCOVER 1", 41980, "255.255.255.255"); });' \
             || fail 'автопоиск не работает'
+          docker run --rm tveasy-server:ci node src/shrink-image.js src/weather-cover.jpg /tmp/screen.jpg || fail 'библиотека для картинок не работает'
           docker compose down
           echo "OK: ${{ matrix.arch }}"
       - name: Облачные серверы (несколько клиентов, копии, перенос)
