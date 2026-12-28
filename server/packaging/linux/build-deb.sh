@@ -37,8 +37,10 @@ cp "$WORK/node-v$NODE_VERSION-linux-$NODE_ARCH/LICENSE" "$APP/node/LICENSE"
 
 echo "== Сервер $VERSION"
 cp -r "$SERVER/src" "$SERVER/public" "$SERVER/package.json" "$SERVER/package-lock.json" "$APP/"
-(cd "$APP" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
+# Библиотека для картинок своя у каждой архитектуры, а пакет arm64 собирается на amd64.
+(cd "$APP" && npm ci --os=linux --cpu="$NODE_ARCH" --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
 rm -f "$APP/package-lock.json"
+rm -rf "$APP"/node_modules/@img/*linuxmusl* # для Alpine, здесь не нужны
 
 install -m 0644 "$HERE/tveasy-server.service" "$ROOT/lib/systemd/system/"
 install -m 0640 "$HERE/tveasy-server.env" "$ROOT/etc/tveasy-server/tveasy-server.env"

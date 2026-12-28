@@ -111,6 +111,14 @@ export function openDb(file) {
       PRIMARY KEY (media_id, day)
     );
 
+    -- Уменьшенные копии больших картинок для экранов, см. screen-copy.js. filename = NULL — копия не нужна.
+    CREATE TABLE IF NOT EXISTS screen_copies (
+      media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      filename TEXT,
+      size     INTEGER,
+      sha256   TEXT
+    );
+
     -- Свой HTML-код: запись в media с mime = text/html, файл — готовая страница, см. html-widget.js.
     CREATE TABLE IF NOT EXISTS html_widgets (
       media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,

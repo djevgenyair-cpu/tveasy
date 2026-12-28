@@ -37,7 +37,12 @@ export function buildManifest(db, display, { weather, features = [] } = {}) {
   const { sheetMedia } = split;
 
   const mediaIds = [...new Set(split.playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
-  const getMedia = db.prepare(`SELECT id, ${mediaType()} AS type, size, sha256, filename, expires_at FROM media WHERE id = ?`);
+  // Вместо большой картинки экран получает уменьшенную копию, см. screen-copy.js.
+  const getMedia = db.prepare(
+    `SELECT m.id, ${mediaType('m')} AS type, coalesce(c.size, m.size) AS size, coalesce(c.sha256, m.sha256) AS sha256,
+            coalesce(c.filename, m.filename) AS filename, m.expires_at
+     FROM media m LEFT JOIN screen_copies c ON c.media_id = m.id WHERE m.id = ?`,
+  );
   const all = mediaIds.map((id) => {
     if (sheetMedia.has(id)) return sheetMedia.get(id);
     const m = getMedia.get(id);

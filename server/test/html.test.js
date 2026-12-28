@@ -6,6 +6,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import { openDb } from '../src/db.js';
 import { createHtmlWidgets, page } from '../src/html-widget.js';
+import { createScreenCopies } from '../src/screen-copy.js';
 import { createSheets } from '../src/sheets.js';
 import { createWeather } from '../src/weather.js';
 import { createWidgets } from '../src/widgets.js';
@@ -24,6 +25,7 @@ async function setup(t) {
     excess: { manifest: (_d, build) => build() },
     subscription: { screenNotice: () => null },
     storage: createStorage({ db, license, mediaDir: dir }),
+    screenCopies: createScreenCopies({ db, mediaDir: dir }),
     sheets: createSheets({ db, mediaDir: dir }),
     weather, widgets: createWidgets({ db, mediaDir: dir, weather }),
     html: createHtmlWidgets({ db, mediaDir: dir }),
