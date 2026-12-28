@@ -594,7 +594,8 @@ async function viewPayments(view) {
   view.innerHTML = `
     ${head('Платежи', 'Оплата облачных тарифов и экранов для своих серверов: картой и по счетам.', '<a class="button secondary" href="#settings/billing">Способы оплаты</a>')}
     ${open ? `<section class="card"><h2>Ждут оплаты</h2>${open}</section>` : ''}
-    <section class="card"><h2>История</h2>${paidTable(rows) || `<p class="muted">Платежей пока нет.${pay.enabled || seller.account ? '' : ' Клиенты не могут платить сами: включите оплату картой или счета в настройках.'}</p>`}</section>`;
+    <section class="card"><h2>История</h2>${paidTable(rows) || `<p class="muted">Платежей пока нет.${pay.enabled || seller.account ? '' : ' Клиенты не могут платить сами: включите оплату картой или счета в настройках.'}</p>`}</section>
+    <p class="muted small">${pay.mailTo ? `Письма о новых счетах, оплатах и возвратах приходят на ${esc(pay.mailTo)}.` : 'Письма о платежах выключены.'} <a href="#settings/billing">${pay.mailTo ? 'Изменить' : 'Включить'}</a></p>`;
   bindPayments(view, rows);
 }
 
@@ -727,7 +728,7 @@ async function viewCloud(view) {
 }
 
 // ---------- Журнал ----------
-const ACTIONS = { demo: 'Новый облачный сервер', 'demo-ready': 'Облачный сервер готов', 'demo-paid': 'Демо стало платным', 'demo-extend': 'Демо продлено', 'demo-stop': 'Сервер остановлен', 'demo-start': 'Сервер запущен', 'demo-keep': 'Удаление по сроку', 'demo-delete': 'Сервер удалён', 'demo-restore': 'Сервер возвращён', 'demo-purge': 'Стереть сейчас', 'demo-gone': 'Данные стёрты', 'demo-mail': 'Письмо клиенту', 'mail-fail': 'Письмо не ушло', 'mail-test': 'Пробное письмо', 'demo-helper': 'Помощник', 'demo-settings': 'Настройки демо', tariff: 'Облачный тариф', payment: 'Оплата', 'payment-refund': 'Возврат', invoice: 'Выписан счёт', 'invoice-cancel': 'Счёт отменён', seller: 'Реквизиты для счетов', login: 'Вход', create: 'Созданы ключи', activate: 'Активация', unbind: 'Отвязка', revoke: 'Отзыв', transfer: 'Перенос на другой сервер', invite: 'Ссылка для смены пароля', password: 'Пароль аккаунта', register: 'Новый аккаунт с сервера', email: 'Смена e-mail', customer: 'Новый клиент', 'customer-delete': 'Удалён клиент', 'code-delete': 'Удалён ключ', verify: 'Почта подтверждена', code: 'Код подтверждения', download: 'Скачан файл лицензии', copy: 'Найдена копия сервера', 'copy-limit': 'Лицензия приостановлена', 'copy-claim': 'Лицензия закреплена', 'copy-reset': 'Отмечено: не копия', 'server-delete': 'Удалён сервер из списка', offline: 'Работа без интернета', pair: 'Подключение экрана' };
+const ACTIONS = { demo: 'Новый облачный сервер', 'demo-ready': 'Облачный сервер готов', 'demo-paid': 'Демо стало платным', 'demo-extend': 'Демо продлено', 'demo-stop': 'Сервер остановлен', 'demo-start': 'Сервер запущен', 'demo-keep': 'Удаление по сроку', 'demo-delete': 'Сервер удалён', 'demo-restore': 'Сервер возвращён', 'demo-purge': 'Стереть сейчас', 'demo-gone': 'Данные стёрты', 'demo-mail': 'Письмо клиенту', 'mail-fail': 'Письмо не ушло', 'mail-test': 'Пробное письмо', 'demo-helper': 'Помощник', 'demo-settings': 'Настройки демо', tariff: 'Облачный тариф', payment: 'Оплата', 'payment-refund': 'Возврат', invoice: 'Выписан счёт', 'invoice-cancel': 'Счёт отменён', 'payment-mail': 'Письма о платежах', seller: 'Реквизиты для счетов', login: 'Вход', create: 'Созданы ключи', activate: 'Активация', unbind: 'Отвязка', revoke: 'Отзыв', transfer: 'Перенос на другой сервер', invite: 'Ссылка для смены пароля', password: 'Пароль аккаунта', register: 'Новый аккаунт с сервера', email: 'Смена e-mail', customer: 'Новый клиент', 'customer-delete': 'Удалён клиент', 'code-delete': 'Удалён ключ', verify: 'Почта подтверждена', code: 'Код подтверждения', download: 'Скачан файл лицензии', copy: 'Найдена копия сервера', 'copy-limit': 'Лицензия приостановлена', 'copy-claim': 'Лицензия закреплена', 'copy-reset': 'Отмечено: не копия', 'server-delete': 'Удалён сервер из списка', offline: 'Работа без интернета', pair: 'Подключение экрана' };
 const actor = (r) => (r.actor === 'admin' ? 'вы' : r.actor === 'system' ? 'портал' : r.actor.replace(/^account:/, '').replace(/^server:/, 'сервер '));
 const logTable = (rows) => table(['Событие', 'Подробности', 'Кто', 'Когда'], rows.map((r) => [esc(ACTIONS[r.action] ?? r.action), esc(r.details ?? ''), esc(actor(r)), `<span class="nowrap">${date(r.at)}</span>`]));
 async function viewLog(view) {
@@ -765,7 +766,7 @@ async function settingsMail(el) {
     out.textContent = 'Отправляем…';
     try {
       await api('/mail-test', { method: 'POST', body: { to: to.value } });
-      out.textContent = `Почтовый сервер принял письмо для ${to.value}. Если его нет во входящих, проверьте «Спам». Письма клиентам, которые раньше не ушли, портал отправит сейчас.`;
+      out.textContent = `Почтовый сервер принял письмо для ${to.value}. Если его нет во входящих, проверьте «Спам». Письма, которые раньше не ушли, портал отправит сейчас.`;
     } catch (ex) {
       out.className = 'error';
       out.textContent = ex.message;
@@ -774,8 +775,13 @@ async function settingsMail(el) {
   };
 }
 async function settingsBilling(el) {
-  const [{ payments: pay }, seller] = await Promise.all([api('/settings'), api('/seller')]);
-  el.innerHTML = `<section class="card"><div class="card-head"><h2>Оплата картой и СБП через Т-Банк</h2>${pay.enabled ? pay.test ? badge('warn', 'Тестовый режим') : badge('ok', 'Подключена') : badge('', 'Не подключена')}</div>
+  const [{ payments: pay, mail }, seller] = await Promise.all([api('/settings'), api('/seller')]);
+  el.innerHTML = `<section class="card"><div class="card-head"><h2>Письма о платежах</h2>${!pay.mailTo ? badge('', 'Выключены') : mail.problem ? badge('bad', 'Почта не работает') : badge('ok', 'Включены')}</div>
+      <p class="muted">Портал напишет вам, когда клиент выпишет счёт, оплатит картой или по СБП либо банк вернёт деньги.</p>
+      ${pay.mailTo && mail.problem ? `<p class="error">${esc(mail.problem)}. <a href="#settings/mail">Проверить почту</a></p>` : ''}
+      <form class="toolbar" id="pay-mail"><input name="to" type="email" value="${esc(pay.mailTo)}" placeholder="Ваша почта" aria-label="Куда присылать письма о платежах" style="flex:1 1 240px;width:auto;max-width:380px"><button>Сохранить</button></form>
+      <p class="muted small">Чтобы выключить письма, очистите поле.</p></section>
+    <section class="card"><div class="card-head"><h2>Оплата картой и СБП через Т-Банк</h2>${pay.enabled ? pay.test ? badge('warn', 'Тестовый режим') : badge('ok', 'Подключена') : badge('', 'Не подключена')}</div>
       <p>${pay.enabled ? pay.test ? 'Деньги не списываются, а подписка продлевается и экраны добавляются. Для настоящих оплат впишите ключ рабочего терминала.' : 'Клиенты оплачивают тариф и экраны в настройках своего сервера.' : 'Клиенты не видят оплату картой: только счёт, если заполнены реквизиты ниже, или вашу почту и телефон.'}</p>
       ${pay.enabled ? `<p class="muted">Чеки ${pay.receipt ? `передаются в кассу. Система налогообложения <code>${esc(pay.taxation)}</code>, НДС <code>${esc(pay.tax)}</code>.` : 'не передаются.'}</p>` : ''}
       ${help('Где это изменить', '<p>В настройках контейнера портала: <code>TBANK_TERMINAL_KEY</code> и <code>TBANK_PASSWORD</code>.</p>')}</section>
@@ -785,6 +791,13 @@ async function settingsBilling(el) {
         ${[['name', 'Получатель', 'ИП Иванов Иван Иванович'], ['inn', 'ИНН'], ['ogrnip', 'ОГРНИП'], ['address', 'Адрес'], ['bank', 'Банк', 'АО «ТБанк», г. Москва'], ['bik', 'БИК'], ['account', 'Расчётный счёт'],
           ['corr', 'Корреспондентский счёт'], ['contacts', 'Телефон или почта для счёта']].map(([k, label, hint = '']) => `<label>${label}<input name="${k}" value="${esc(seller[k])}" placeholder="${esc(hint)}"></label>`).join('')}
         <p class="muted small">В счёте стоит «Без НДС». Чтобы выключить счета, очистите все поля.</p><div><button>Сохранить реквизиты</button></div></form></section>`;
+  $('#pay-mail', el).onsubmit = safe(async (e) => {
+    e.preventDefault();
+    const to = e.target.elements.to.value.trim();
+    await api('/payment-mail', { method: 'PUT', body: { to } });
+    toast(to ? `Письма о платежах будут приходить на ${to}` : 'Письма о платежах выключены');
+    route();
+  });
   $('#seller-form', el).onsubmit = safe(async (e) => {
     e.preventDefault();
     await api('/seller', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) });

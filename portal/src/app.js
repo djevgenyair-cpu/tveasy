@@ -185,7 +185,7 @@ export async function buildPortal({ dataDir, adminLogin, adminPassword, logger =
   registerDemo(app, store, { page, esc, secret, clock, publicUrl, notify: mailer.send, mailReady: mailer.enabled });
 
   // Оплата облачной подписки и экранов для своего сервера. payments — настройки для тестов, иначе из переменных TBANK_….
-  const { checkAll: checkPayments } = registerPayments(app, store, { page, esc, clock, publicUrl, ...payments });
+  const { checkAll: checkPayments } = registerPayments(app, store, { page, esc, clock, publicUrl, notify: mailer.send, mailFrom: mailer.status().from, ...payments });
 
   const bad = (m) => new PortalError(400, m);
   /** E-mail клиента из формы: пусто → null, неверный, занятый или из примера → ошибка. */
@@ -462,7 +462,7 @@ export async function buildPortal({ dataDir, adminLogin, adminPassword, logger =
     return { ok: true };
   });
 
-  // { to } — пробное письмо. Дошло — портал сразу повторяет и письма клиентам, которые раньше не ушли.
+  // { to } — пробное письмо. Дошло — портал сразу повторяет письма клиентам и о платежах, которые раньше не ушли.
   app.post('/api/admin/mail-test', async (req, reply) => {
     const to = normalizeEmail(req.body?.to);
     if (!to) throw bad('Укажите адрес, на который отправить письмо');
@@ -475,6 +475,7 @@ export async function buildPortal({ dataDir, adminLogin, adminPassword, logger =
     log('admin', error ? 'mail-fail' : 'mail-test', error ? `${to}: ${error}` : to);
     if (error) return reply.code(502).send({ error });
     store.demos.retryMail();
+    store.payments.retryMail();
     return { ok: true };
   });
 

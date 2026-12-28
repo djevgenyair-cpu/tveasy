@@ -14,7 +14,7 @@ const TERMINAL = '1700000000000DEMO';
 const SERVER = 'a1b2c3d4e5f60718';
 const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
-async function start(t, settings = {}) {
+async function start(t, settings = {}, extra = {}) {
   const sent = [];
   const states = {};
   let n = 100;
@@ -29,7 +29,7 @@ async function start(t, settings = {}) {
   };
   const { app, store, signingKey, checkPayments } = await buildPortal({
     dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pay-')), adminLogin: 'owner', adminPassword: 'pw', publicUrl: 'https://portal.example.ru/',
-    payments: { settings: { terminalKey: TERMINAL, password: PASSWORD, receipt: true, taxation: 'usn_income', tax: 'none', ...settings }, fetchImpl },
+    payments: { settings: { terminalKey: TERMINAL, password: PASSWORD, receipt: true, taxation: 'usn_income', tax: 'none', ...settings }, fetchImpl, ...extra },
   });
   t.after(() => app.close());
   const post = async (url, payload) => {
@@ -379,4 +379,84 @@ test('свой сервер покупает экраны навсегда: сч
   await p.post('/api/license', { serverId, cloud: true });
   await admin('POST', `/payments/${new URL(late.url).pathname.split('/')[2]}/paid`);
   assert.deepEqual((await admin('GET', '/codes')).data.map((c) => [c.displays, c.status])[0], [3, 'new']);
+});
+
+test('письма продавцу: счёт, оплата, возврат, сбой почты и выключение', async (t) => {
+  const mails = [];
+  let down = false;
+  let now = Date.now();
+  const notify = async (to, subject, text) => {
+    if (down) throw new Error('почта не отвечает');
+    mails.push({ to, subject: subject.replace(/\s/g, ' '), text: text.replace(/[\u00a0\u202f]/g, ' ') });
+    return true;
+  };
+  const p = await start(t, {}, { notify, mailFrom: 'TVEasy <Shop@tveasy.ru>', clock: () => now });
+  const { token } = (await p.post('/api/admin/login', { login: 'owner', password: 'pw' })).data;
+  const admin = async (method, url, payload) => {
+    const r = await p.app.inject({ method, url: `/api/admin${url}`, payload, headers: { authorization: `Bearer ${token}` } });
+    return { status: r.statusCode, data: r.json() };
+  };
+  const settle = () => new Promise((ok) => setTimeout(ok, 20));
+  const take = async () => { await settle(); return mails.splice(0); };
+  const account = [...Array(10).keys()].map((d) => `40802810${d}00000000001`).find((a) => validAccount(a, REQUISITES.bik));
+  await admin('PUT', '/seller', { ...REQUISITES, account });
+  const ask = (body = {}) => p.post('/api/pay/invoice', { serverId: SERVER, displays: 5, months: 12, buyer: 'ООО «Ромашка»', inn: '7707083893', email: 'a@b.ru', ...body });
+  const idOf = (r) => new URL(r.data.url).pathname.split('/')[2];
+
+  assert.equal((await admin('GET', '/settings')).data.payments.mailTo, 'shop@tveasy.ru', 'по умолчанию — ящик портала');
+  const { init } = await p.pay();
+  assert.deepEqual(await take(), [], 'неоплаченный платёж картой — не новость');
+  await p.notify(init);
+  await p.notify(init);
+  const [paid, ...more] = await take();
+  assert.equal(more.length, 0, 'повтор уведомления банка не шлёт второе письмо');
+  assert.deepEqual([paid.to, paid.subject], ['shop@tveasy.ru', 'Оплата 2 450 ₽: a@b.ru']);
+  assert.match(paid.text, /тестовый платёж[^]*5 экранов, 1 месяц[^]*https:\/\/portal\.example\.ru\/#payments/);
+  await p.notify(init, { Status: 'REFUNDED' });
+  await p.notify(init, { Status: 'REFUNDED' });
+  assert.deepEqual((await take()).map((m) => m.subject), ['Возврат 2 450 ₽: a@b.ru']);
+
+  assert.equal((await admin('PUT', '/payment-mail', { to: 'нет' })).status, 400);
+  assert.equal((await admin('PUT', '/payment-mail', { to: 'a@example.com' })).status, 400);
+  assert.equal((await admin('PUT', '/payment-mail', { to: 'boss@tveasy.ru' })).status, 200);
+  const first = await ask();
+  await ask();
+  const [invoice, ...again] = await take();
+  assert.equal(again.length, 0, 'тот же счёт — одно письмо');
+  assert.equal(invoice.to, 'boss@tveasy.ru');
+  assert.match(invoice.subject, /^Выписан счёт № 1 на [\d ]+ ₽: ООО «Ромашка»$/);
+  assert.match(invoice.text, /Деньги пришли[^]*ИНН 7707083893/);
+  await admin('POST', `/payments/${idOf(first)}/paid`);
+  assert.deepEqual(await take(), [], 'о своей отметке продавцу не пишем');
+
+  // Почта не работает: банк получает OK, письмо ждёт. Отменённый счёт из очереди уходит.
+  down = true;
+  const next = (await p.pay({ add: 1 })).init;
+  assert.equal((await p.notify(next)).text, 'OK');
+  const cancelled = await ask({ add: 2 });
+  await admin('POST', `/payments/${idOf(cancelled)}/cancel`);
+  assert.deepEqual(await take(), []);
+  assert.equal((await admin('GET', '/log')).data.filter((l) => l.action === 'mail-fail').length, 1);
+  down = false;
+  now += 60_000;
+  p.store.payments.retryMail();
+  assert.deepEqual((await take()).map((m) => m.subject.split(' ')[0]), ['Оплата']);
+
+  await admin('PUT', '/payment-mail', { to: '' });
+  assert.equal((await admin('GET', '/settings')).data.payments.mailTo, '');
+  await ask({ add: 3 });
+  assert.deepEqual(await take(), [], 'письма выключены');
+});
+
+test('писем о счетах не больше 20 в час, остальные уходят позже', async (t) => {
+  let n = 0;
+  let now = Date.now();
+  const p = await start(t, {}, { notify: async () => !!++n, mailFrom: 'shop@tveasy.ru', clock: () => now });
+  const add = p.store.db.prepare(`INSERT INTO payments (id, server_id, displays, months, amount, email, created_at, number, buyer, inn, notice, notice_at) VALUES (?, ?, 5, 1, 100, 'a@b.ru', ?, ?, 'ООО', '1', 'invoice', ?)`);
+  const at = new Date(now).toISOString();
+  for (let i = 1; i <= 25; i++) add.run(`i${i}`, SERVER, at, i, at);
+  const flush = async () => { p.store.payments.retryMail(); await new Promise((ok) => setTimeout(ok, 50)); return n; };
+  assert.equal(await flush(), 20);
+  now += 3_600_001;
+  assert.equal(await flush(), 25);
 });
