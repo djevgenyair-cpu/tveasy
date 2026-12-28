@@ -44,7 +44,7 @@ function setup(t) {
     const headers = { 'last-modified': 'Mon, 28 Dec 2026 09:00:00 GMT', ...(met.expires ? { expires: new Date(met.expires).toUTCString() } : {}) };
     return new Response(met.status === 200 ? JSON.stringify(answer()) : null, { status: met.status, headers });
   });
-  const weather = createWeather({ db, now: () => clock.now });
+  const weather = createWeather({ db, version: '1.2.3', now: () => clock.now });
   const widgets = createWidgets({ db, mediaDir, weather });
   return { db, mediaDir, clock, met, weather, widgets };
 }
@@ -89,7 +89,7 @@ test('запросы: не раньше срока, If-Modified-Since, при о
   await weather.refresh(city);
   assert.equal(met.calls.length, 1);
   assert.match(met.calls[0].url, /lat=55\.79&lon=49\.11$/);
-  assert.ok(met.calls[0].headers['user-agent']);
+  assert.equal(met.calls[0].headers['user-agent'], 'TVEasy/1.2.3 https://tveasy.ru');
   assert.equal(weather.forecast(city).hours[0].at, START);
 
   clock.now += HOUR;
