@@ -43,6 +43,17 @@ Map<String, dynamic> manifest({String kind = 'snow', bool night = false}) => {
       },
     };
 
+/// Запоминает и высоту строк: после рисования их уже не измерить.
+class _TextHeights extends TestRecordingCanvas {
+  final heights = <double>[];
+
+  @override
+  void noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #drawParagraph) heights.add((invocation.positionalArguments.first as ui.Paragraph).height);
+    super.noSuchMethod(invocation);
+  }
+}
+
 void main() {
   test('манифест: настройки виджета и прогноз', () {
     final m = Manifest.fromJson(manifest());
@@ -93,6 +104,35 @@ void main() {
           File('$shots/${sky.name}${night ? '-night' : ''}.png').writeAsBytesSync(png!.buffer.asUint8List());
         });
       }
+    }
+  });
+
+  // На некоторых приставках Android после первого контура пропадает всё, что рисуется за ним (см. _Sprites).
+  testWidgets('часы и прогноз рисуются без контуров и огромного текста', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (kind, night, size, at) in [
+      for (final s in Sky.values) (s.name, false, const Size(1920, 1080), now),
+      ('clear', true, const Size(1920, 1080), now),
+      ('partly', true, const Size(1080, 1920), now),
+      ('snow', false, const Size(1920, 1080), now.add(const Duration(days: 2))), // без прогноза — часы во весь экран
+    ]) {
+      tester.view.physicalSize = size;
+      final m = Manifest.fromJson(manifest(kind: kind, night: night));
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          WeatherView(key: UniqueKey(), info: m.media.single.weather!, forecast: m.forecasts['16'], clock: () => at, animate: false),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pump();
+      final canvas = _TextHeights();
+      tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter!.paint(canvas, size);
+      final calls = [for (final c in canvas.invocations) c.invocation];
+      expect(calls.where((c) => c.memberName == #drawPath), isEmpty, reason: '$kind, ночь: $night');
+      expect(canvas.heights, isNotEmpty);
+      expect(canvas.heights.every((h) => h < 200), isTrue, reason: '$kind: ${canvas.heights}');
+      expect(calls.where((c) => c.memberName == #drawImageRect).length, greaterThanOrEqualTo(5), reason: 'крупные цифры — картинками');
     }
   });
 

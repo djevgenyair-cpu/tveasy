@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'weather.dart';
@@ -37,6 +38,7 @@ class _WeatherViewState extends State<WeatherView> with SingleTickerProviderStat
   late WeatherFrame _content = _build();
   List<ui.Image> _clouds = const [];
   String? _cloudsKey;
+  _Sprites? _sprites;
 
   WeatherFrame _build() => WeatherFrame(widget.info, widget.forecast, widget.clock());
 
@@ -44,6 +46,7 @@ class _WeatherViewState extends State<WeatherView> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _loadClouds();
+    _loadSprites();
     if (!widget.animate) return;
     _ticker.start();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
@@ -90,6 +93,11 @@ class _WeatherViewState extends State<WeatherView> with SingleTickerProviderStat
     });
   }
 
+  Future<void> _loadSprites() async {
+    final sprites = await _Sprites.load();
+    if (mounted) setState(() => _sprites = sprites);
+  }
+
   @override
   void dispose() {
     _clockTimer?.cancel();
@@ -107,9 +115,70 @@ class _WeatherViewState extends State<WeatherView> with SingleTickerProviderStat
         fit: StackFit.expand,
         children: [
           RepaintBoundary(child: CustomPaint(painter: _SkyPainter(_time, _content.sky, _content.night, _clouds), size: Size.infinite)),
-          RepaintBoundary(child: CustomPaint(painter: _TextPainter(_content), size: Size.infinite)),
+          // Без картинок крупных цифр не показать, а грузятся они один раз и за доли секунды.
+          if (_sprites case final sprites?)
+            RepaintBoundary(child: CustomPaint(painter: _TextPainter(_content, sprites), size: Size.infinite)),
         ],
       );
+}
+
+/// Готовые картинки крупных цифр, месяца и молнии (assets/weather_*.png, их делает tool/weather_sprites.py).
+///
+/// Текст крупнее 250 точек Flutter рисует контуром, как и любую сложную фигуру. На некоторых приставках Android
+/// после первого такого контура пропадает и он сам, и всё, что рисуется за ним: от виджета оставались небо и город.
+/// Поэтому здесь только то, что рисуется без контуров: мелкий текст, картинки, круги, линии и прямоугольники.
+class _Sprites {
+  const _Sprites(this.bold, this.regular, this.icons);
+
+  final ui.Image bold;
+  final ui.Image regular;
+  final ui.Image icons;
+
+  // Размеры те же, что в tool/weather_sprites.py.
+  static const _em = 400.0;
+  static const _w = 300.0;
+  static const _h = 340.0;
+  static const _left = 16.0;
+  static const _base = 310.0;
+  static const _boldChars = '0123456789:';
+  static const _regularChars = '0123456789+−°';
+
+  static final _smoothly = Paint()..filterQuality = FilterQuality.medium;
+
+  static Future<_Sprites>? _loading;
+
+  /// Одни на все виджеты: загружаются при первом показе и остаются в памяти.
+  static Future<_Sprites> load() => _loading ??= () async {
+        final [bold, regular, icons] = await Future.wait([for (final n in const ['bold', 'regular', 'icons']) _image('assets/weather_$n.png')]);
+        return _Sprites(bold, regular, icons);
+      }();
+
+  static Future<ui.Image> _image(String asset) async {
+    final codec = await ui.instantiateImageCodecFromBuffer(await rootBundle.loadBuffer(asset));
+    final image = (await codec.getNextFrame()).image;
+    codec.dispose();
+    return image;
+  }
+
+  /// Символ [char] размером [fontSize]: [x] — начало символа, [y] — базовая линия.
+  void glyph(Canvas canvas, String char, bool isBold, double x, double y, double fontSize) {
+    final i = (isBold ? _boldChars : _regularChars).indexOf(char);
+    assert(i >= 0, 'Нет картинки для «$char»');
+    if (i < 0) return;
+    final k = fontSize / _em;
+    canvas.drawImageRect(
+      isBold ? bold : regular,
+      Rect.fromLTWH(i % 7 * _w, i ~/ 7 * _h, _w, _h),
+      Rect.fromLTWH(x - _left * k, y - _base * k, _w * k, _h * k),
+      _smoothly,
+    );
+  }
+
+  /// Месяц (0) или молния (1) в квадрате [to].
+  void icon(Canvas canvas, int i, Rect to) {
+    final side = icons.height.toDouble();
+    canvas.drawImageRect(icons, Rect.fromLTWH(i * side, 0, side, side), to, _smoothly);
+  }
 }
 
 /// Одинаковая последовательность «случайных» чисел здесь и в админке.
@@ -371,17 +440,25 @@ class _SkyPainter extends CustomPainter {
     var y = 0.0;
     final u = max(w, h);
     _glow(canvas, x, h * 0.12, u * 0.55, [(0, Color.fromRGBO(196, 208, 255, 0.42 * power)), (1, const Color.fromRGBO(196, 208, 255, 0))]);
-    final bolt = Path()..moveTo(x, y);
+    final bolt = [Offset(x, y)];
     while (y < h * 0.52) {
       x += (rnd() - 0.5) * w * 0.05;
       y += h * (0.03 + rnd() * 0.04);
-      bolt.lineTo(x, y);
+      bolt.add(Offset(x, y));
     }
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(bolt, paint..color = Color.fromRGBO(200, 212, 255, 0.3 * power)..strokeWidth = u * 0.008);
-    canvas.drawPath(bolt, paint..color = _white(power)..strokeWidth = u * 0.002);
+    // Отрезками, а не одним контуром: почему — в комментарии к _Sprites.
+    final glow = Paint()
+      ..color = Color.fromRGBO(200, 212, 255, 0.3 * power)
+      ..strokeWidth = u * 0.008;
+    final core = Paint()
+      ..color = _white(power)
+      ..strokeWidth = u * 0.002
+      ..strokeCap = StrokeCap.round;
+    for (final paint in [glow, core]) {
+      for (var i = 1; i < bolt.length; i++) {
+        canvas.drawLine(bolt[i - 1], bolt[i], paint);
+      }
+    }
   }
 }
 
@@ -390,7 +467,7 @@ const _drop = Color(0xFF8FD0FF);
 const _solid = Color(0xFFFFFFFF);
 
 /// Значок погоды в квадрате со стороной s.
-void _icon(Canvas canvas, Sky sky, bool night, double x, double y, double s) {
+void _icon(Canvas canvas, _Sprites sprites, Sky sky, bool night, double x, double y, double s) {
   canvas.save();
   canvas.translate(x, y);
   canvas.scale(s / 100);
@@ -404,12 +481,7 @@ void _icon(Canvas canvas, Sky sky, bool night, double x, double y, double s) {
         ..strokeCap = StrokeCap.round);
   void light(double cx, double cy, double r) {
     if (night) {
-      canvas.drawPath(
-        Path()
-          ..addArc(Rect.fromCircle(center: Offset(cx, cy), radius: r * 1.15), 0.35, 4.36 - 0.35)
-          ..quadraticBezierTo(cx - r * 0.35, cy + r * 0.35, cx + r * 1.08, cy + r * 0.394),
-        Paint()..color = const Color(0xFFF3ECD0),
-      );
+      sprites.icon(canvas, 0, Rect.fromCircle(center: Offset(cx, cy), radius: r * 50 / 32));
       return;
     }
     dot(cx, cy, r, _yellow);
@@ -455,22 +527,20 @@ void _icon(Canvas canvas, Sky sky, bool night, double x, double y, double s) {
       line(75, 72, 70, 88, _drop, 6);
     case Sky.thunder:
       cloud(-14);
-      canvas.drawPath(
-        Path()..addPolygon(const [Offset(56, 60), Offset(38, 82), Offset(49, 82), Offset(43, 99), Offset(64, 75), Offset(52, 75)], true),
-        Paint()..color = _yellow,
-      );
+      sprites.icon(canvas, 1, const Rect.fromLTWH(0, 0, 100, 100));
   }
   canvas.restore();
 }
 
 /// Текст и плашки прогноза: перерисовываются, только когда меняется содержимое.
 class _TextPainter extends CustomPainter {
-  _TextPainter(this.f);
+  _TextPainter(this.f, this.sprites);
 
   final WeatherFrame f;
+  final _Sprites sprites;
 
   @override
-  bool shouldRepaint(_TextPainter old) => old.f != f;
+  bool shouldRepaint(_TextPainter old) => old.f != f || old.sprites != sprites;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -480,7 +550,8 @@ class _TextPainter extends CustomPainter {
     final u = min(w, h) / 1080;
 
     // x — левый край, середина или правый край строки, y — её базовая линия.
-    void text(String s, double x, double y, double fontSize, {bool bold = false, TextAlign align = TextAlign.left, double alpha = 1, double maxWidth = 0}) {
+    // sprite — рисовать готовыми картинками: для часов и температуры, у них размер контурный (см. _Sprites).
+    void text(String s, double x, double y, double fontSize, {bool bold = false, TextAlign align = TextAlign.left, double alpha = 1, double maxWidth = 0, bool sprite = false}) {
       TextPainter layout(double n) => TextPainter(
             text: TextSpan(
               text: s,
@@ -496,7 +567,13 @@ class _TextPainter extends CustomPainter {
         p = smaller;
       }
       final left = switch (align) { TextAlign.center => x - p.width / 2, TextAlign.right => x - p.width, _ => x };
-      p.paint(canvas, Offset(left, y - p.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
+      if (sprite) {
+        for (var i = 0; i < s.length; i++) {
+          sprites.glyph(canvas, s[i], bold, left + p.getOffsetForCaret(TextPosition(offset: i), Rect.zero).dx, y, fontSize * u);
+        }
+      } else {
+        p.paint(canvas, Offset(left, y - p.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
+      }
       p.dispose();
     }
 
@@ -506,7 +583,7 @@ class _TextPainter extends CustomPainter {
 
     if (temp == null) {
       final c = h / 2;
-      if (time != null) text(time, w / 2, c + (date != null ? 90 : 160) * u, portrait ? 360 : 460, bold: true, align: center);
+      if (time != null) text(time, w / 2, c + (date != null ? 90 : 160) * u, portrait ? 360 : 460, bold: true, align: center, sprite: true);
       if (date != null) text(date, w / 2, c + (time != null ? 230 : 30) * u, time != null ? 76 : 120, align: center, maxWidth: w - 2 * pad);
       return;
     }
@@ -523,7 +600,7 @@ class _TextPainter extends CustomPainter {
         final cx = x + cell * (i + 0.5);
         final base = y + height - 32 * u;
         text(c.head, cx, y + 58 * u, 36, align: center, alpha: 0.9, maxWidth: cell - 16 * u);
-        _icon(canvas, c.sky, c.night, cx - 48 * u, y + 76 * u, 96 * u);
+        _icon(canvas, sprites, c.sky, c.night, cx - 48 * u, y + 76 * u, 96 * u);
         final low = c.low;
         if (low == null) {
           text(c.temp, cx, base, 50, bold: true, align: center);
@@ -540,10 +617,10 @@ class _TextPainter extends CustomPainter {
     if (portrait) {
       var y = h * 0.095;
       text(f.city, w / 2, y, 64, align: center, maxWidth: w - 2 * pad);
-      if (time != null) text(time, w / 2, y += 320 * u, 340, bold: true, align: center);
+      if (time != null) text(time, w / 2, y += 320 * u, 340, bold: true, align: center, sprite: true);
       if (date != null) text(date, w / 2, y += 105 * u, 62, align: center, maxWidth: w - 2 * pad);
       final ty = max(y + 330 * u, h * 0.52);
-      text(temp, w / 2, ty, 250, align: center);
+      text(temp, w / 2, ty, 250, align: center, sprite: true);
       text(f.sky.label, w / 2, ty + 95 * u, 60, align: center, maxWidth: w - 2 * pad);
       strip(f.hours, pad, bottom - 2 * box - gap, w - 2 * pad, box);
       strip(f.days, pad, bottom - box, w - 2 * pad, box);
@@ -551,11 +628,11 @@ class _TextPainter extends CustomPainter {
       final base = h * 0.56;
       final left = time != null || date != null;
       text(f.city, pad, 140 * u, 60, maxWidth: w * 0.55);
-      if (time != null) text(time, pad - 14 * u, base, 380, bold: true);
+      if (time != null) text(time, pad - 14 * u, base, 380, bold: true, sprite: true);
       if (date != null) text(date, pad, time != null ? base + 104 * u : base, time != null ? 64 : 88, maxWidth: w * 0.52);
       final x = left ? w - pad : pad;
       final align = left ? TextAlign.right : TextAlign.left;
-      text(temp, x, base, left ? 260 : 380, align: align);
+      text(temp, x, base, left ? 260 : 380, align: align, sprite: true);
       text(f.sky.label, x, base + 104 * u, 56, align: align, maxWidth: w * 0.36);
       final half = (w - 2 * pad - gap) / 2;
       strip(f.hours, pad, bottom - box, half, box);
