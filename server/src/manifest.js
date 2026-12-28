@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { removeExpired } from './expiry.js';
+import { mediaType } from './html-widget.js';
 import { splitByDays } from './sheets.js';
 import { cityById } from './weather.js';
 import { widgetMedia } from './widgets.js';
@@ -36,7 +37,7 @@ export function buildManifest(db, display, { weather, features = [] } = {}) {
   const { sheetMedia } = split;
 
   const mediaIds = [...new Set(split.playlists.flatMap((p) => p.items.map((i) => i.mediaId)))];
-  const getMedia = db.prepare('SELECT id, type, size, sha256, filename, expires_at FROM media WHERE id = ?');
+  const getMedia = db.prepare(`SELECT id, ${mediaType()} AS type, size, sha256, filename, expires_at FROM media WHERE id = ?`);
   const all = mediaIds.map((id) => {
     if (sheetMedia.has(id)) return sheetMedia.get(id);
     const m = getMedia.get(id);

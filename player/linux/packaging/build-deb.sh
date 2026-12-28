@@ -33,7 +33,7 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: TVEasy <noreply@localhost>
 Installed-Size: $(du -sk "$ROOT" | cut -f1)
-Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2, libegl1, libgles2, libgl1-mesa-dri, systemd
+Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2, libwebkit2gtk-4.1-0, libegl1, libgles2, libgl1-mesa-dri, systemd
 Conflicts: tvizion-player, signage-player
 Replaces: tvizion-player, signage-player
 Section: video

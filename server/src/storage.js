@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { mediaType } from './html-widget.js';
 
 /**
  * Место для файлов на сервере.
@@ -60,7 +61,7 @@ export function createStorage({ db, license, mediaDir }) {
     candidates(now = new Date().toISOString()) {
       return db
         .prepare(
-          `SELECT m.id, m.name, m.type, m.size, m.created_at AS createdAt,
+          `SELECT m.id, m.name, ${mediaType('m')} AS type, m.size, m.created_at AS createdAt,
                   (m.expires_at IS NOT NULL AND m.expires_at <= ?) AS expired,
                   (SELECT count(DISTINCT playlist_id) FROM playlist_items i WHERE i.media_id = m.id) AS playlists
            FROM media m ORDER BY expired DESC, playlists > 0, m.id`,

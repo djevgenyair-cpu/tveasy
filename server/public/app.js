@@ -122,6 +122,7 @@ const ICONS = {
   up: '<path d="M12 19V5.5m-5.5 5.5L12 5.5l5.5 5.5"/>',
   down: '<path d="M12 5v13.5m-5.5-5.5 5.5 5.5 5.5-5.5"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 5v8A1.5 1.5 0 0 0 6 14.5h-.5"/>',
+  code: '<path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5M13.5 5l-3 14"/>',
   weather: '<circle cx="9" cy="8" r="3"/><path d="M9 2v1M3 8h1M4.8 3.8l.7.7M13.2 3.8l-.7.7M8 20h9a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 8 13.5 3.3 3.3 0 0 0 8 20Z"/>',
   table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
   close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
@@ -259,8 +260,15 @@ function groupedOptions(list, folders, selected, empty) {
 }
 const playlistOptions = groupedOptions;
 
+/** Миниатюра файла в списках; attrs — атрибуты для просмотра и перетаскивания. */
+const thumb = (id, type, attrs = '') =>
+  type === 'image' ? `<img ${attrs} src="${fileUrl(id)}">`
+    : type === 'video' ? `<video ${attrs} preload="metadata" muted src="${fileUrl(id)}#t=1"></video>`
+      : `<span ${attrs}><span class="code-thumb">${ic('code')}</span></span>`;
+
 /** Окно просмотра файла. m: { id, name, type, size?, createdAt?, expiresAt?, expired? } */
 function openPreview(m) {
+  if (m.type === 'html') return safe(openHtmlPreview)(m);
   const dlg = $('#preview');
   $('#preview-title').textContent = m.name;
   $('#preview-body').innerHTML =
@@ -416,6 +424,168 @@ function sheetDialog({ m = null, folderId = null } = {}) {
     dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
     dlg.showModal();
     show();
+  });
+}
+
+// ---------------- HTML-код ----------------
+/**
+ * Страница с чужим кодом в окне админки. sandbox без allow-same-origin: код не видит ни админку, ни вход в неё.
+ * Содержимое задаётся свойством, а не через innerHTML.
+ */
+function htmlFrame(page, portrait) {
+  const f = document.createElement('iframe');
+  f.className = `html-frame${portrait ? ' portrait' : ''}`;
+  f.title = 'Как это выглядит на экране';
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.srcdoc = page;
+  return f;
+}
+
+async function openHtmlPreview(m) {
+  const { page } = await api('/html/preview', { method: 'POST', body: await api(`/html/${m.id}`) });
+  const dlg = $('#preview');
+  $('#preview-title').textContent = m.name;
+  $('#preview-body').replaceChildren(htmlFrame(page));
+  $('#preview-meta').textContent = ['HTML-код', m.expiresAt ? `${m.expired ? 'срок истёк' : 'показывать до'} ${fmtDateTime(m.expiresAt)}` : null].filter(Boolean).join(' · ');
+  dlg.onclose = () => ($('#preview-body').innerHTML = '');
+  $('#preview-close').onclick = () => dlg.close();
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  dlg.showModal();
+}
+
+/** Окно добавления HTML-кода или правки элемента m. withDuration — спросить и длительность показа. Возвращает { id, name, duration } или null. */
+async function htmlDialog({ m = null, folderId = null, withDuration = false } = {}) {
+  const dlg = $('#html-dlg');
+  const [w, media, old] = await Promise.all([
+    m ? api(`/html/${m.id}`) : { code: '', background: '#000000', zoom: 100, center: false },
+    m ? [] : api('/media'),
+    api('/html/old-screens'),
+  ]);
+  const taken = new Set(media.map((x) => x.name.trim().toLocaleLowerCase('ru')));
+  let name = m?.name ?? 'HTML-код';
+  for (let i = 2; !m && taken.has(name.toLocaleLowerCase('ru')); i++) name = `HTML-код ${i}`;
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  dlg.innerHTML = `<form class="sheet-form">
+    <h3>${m ? 'HTML-код' : 'Добавить HTML-код'}</h3>
+    <div class="sheet-cols">
+      <div class="sheet-fields">
+        <label class="fld"><span>Имя в библиотеке</span><input name="name" required maxlength="200" autocomplete="off" value="${esc(name)}"></label>
+        <label class="fld"><span>Код</span><textarea name="code" class="html-code" required rows="11" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="&lt;h1&gt;Скидка 20 % до пятницы&lt;/h1&gt;"></textarea></label>
+        <p class="muted small">Подойдёт код виджета с другого сайта или целая страница со стилями и скриптами. Короткая сторона экрана — 1080 точек.</p>
+        <div class="html-opts">
+          <label class="fld"><span>Масштаб</span><select name="zoom">${[50, 75, 100, 125, 150, 200, 300, 400].map((z) => opt(z, `${z} %`, w.zoom)).join('')}</select></label>
+          <label class="fld"><span>Фон</span><input type="color" name="background" value="${esc(w.background)}"></label>
+        </div>
+        <label class="sheet-check" data-center><input type="checkbox" name="center" ${w.center ? 'checked' : ''}><span>Поставить по центру экрана</span></label>
+        ${withDuration ? `<label class="fld"><span>Показывать, секунд</span><input name="duration" type="number" min="1" max="86400" placeholder="${IMAGE_DEFAULT_SEC}" value="15"></label>` : ''}
+      </div>
+      <div class="sheet-view">
+        <div class="day-tabs" role="group" aria-label="Положение экрана">
+          <button type="button" class="secondary" data-side="" aria-pressed="true">Горизонтальный</button>
+          <button type="button" class="secondary" data-side="1" aria-pressed="false">Вертикальный</button>
+        </div>
+        <div data-view><p class="muted">Вставьте код, и здесь появится экран.</p></div>
+        <p class="muted small">Звук на экране выключен. Содержимое некоторых сайтов в этом окне может не открыться: проверьте его на самом экране.</p>
+      </div>
+    </div>
+    ${old.length ? `<p class="sheet-old">Плеер на этих экранах нужно обновить, иначе они пропустят HTML-код: ${esc(old.slice(0, 5).join(', '))}${old.length > 5 ? ` и ещё ${old.length - 5}` : ''}.</p>` : ''}
+    <p class="error" data-err role="alert"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" class="secondary" data-cancel>Отмена</button>
+      <button data-save>${m ? 'Сохранить' : withDuration ? 'Добавить в плейлист' : 'Добавить'}</button>
+    </div>
+  </form>`;
+  const form = $('form', dlg);
+  form.code.value = w.code;
+  const box = $('[data-view]', dlg);
+  const err = $('[data-err]', dlg);
+  const body = () => ({ ...Object.fromEntries(new FormData(form)), center: form.center.checked });
+  let portrait = false;
+  let run = 0;
+  let timer = null;
+  const show = async () => {
+    const n = ++run;
+    // Готовая страница расставляет всё сама, «по центру» к ней не относится.
+    $('[data-center]', dlg).hidden = /<!doctype|<html[\s>]|<body[\s>]/i.test(form.code.value);
+    if (!form.code.value.trim()) return;
+    try {
+      const { page } = await api('/html/preview', { method: 'POST', body: body() });
+      if (n !== run) return;
+      err.textContent = '';
+      box.replaceChildren(htmlFrame(page, portrait));
+    } catch (e) {
+      if (n === run) err.textContent = e.message;
+    }
+  };
+  form.oninput = (e) => {
+    if (['name', 'duration'].includes(e.target.name)) return;
+    clearTimeout(timer);
+    timer = setTimeout(show, 500);
+  };
+  dlg.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => {
+    portrait = !!b.dataset.side;
+    dlg.querySelectorAll('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    show();
+  }));
+  return new Promise((resolve) => {
+    let saved = null;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('[data-save]', dlg);
+      btn.disabled = true;
+      try {
+        const r = await api(m ? `/html/${m.id}` : '/html', { method: m ? 'PUT' : 'POST', body: { ...body(), folderId } });
+        const d = Number(form.duration?.value);
+        saved = { id: m?.id ?? r.id, name: form.name.value.trim(), duration: Number.isInteger(d) && d > 0 ? d : null };
+        dlg.close();
+      } catch (ex) {
+        err.textContent = ex.message;
+        btn.disabled = false;
+      }
+    };
+    $('[data-cancel]', dlg).onclick = () => dlg.close();
+    dlg.onclose = () => { clearTimeout(timer); run++; dlg.innerHTML = ''; resolve(saved); };
+    dlg.showModal();
+    show();
+  });
+}
+
+// ---------------- Виджеты ----------------
+/** Меню под кнопкой: какой виджет добавить. → 'weather', 'html' или null. */
+function widgetMenu(btn) {
+  const menu = document.createElement('div');
+  menu.className = 'w-menu';
+  menu.setAttribute('role', 'menu');
+  menu.innerHTML = [['weather', 'weather', 'Часы и погода', 'Время, дата и прогноз для города'], ['html', 'code', 'HTML-код', 'Своя страница или виджет с другого сайта']]
+    .map(([kind, icon, name, about]) => `<button type="button" role="menuitem" data-kind="${kind}">${ic(icon)}<span><b>${name}</b><span class="muted small">${about}</span></span></button>`).join('');
+  document.body.append(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${r.bottom + 6 + menu.offsetHeight > innerHeight ? Math.max(8, r.top - 6 - menu.offsetHeight) : r.bottom + 6}px`;
+  const items = [...menu.querySelectorAll('button')];
+  items[0].focus();
+  return new Promise((resolve) => {
+    const done = (kind) => {
+      document.removeEventListener('pointerdown', outside, true);
+      removeEventListener('scroll', cancel, true);
+      removeEventListener('resize', cancel);
+      menu.remove();
+      resolve(kind);
+    };
+    const cancel = () => done(null);
+    const outside = (e) => { if (!menu.contains(e.target)) cancel(); };
+    document.addEventListener('pointerdown', outside, true);
+    addEventListener('scroll', cancel, true);
+    addEventListener('resize', cancel);
+    items.forEach((b) => (b.onclick = () => done(b.dataset.kind)));
+    menu.onkeydown = (e) => {
+      if (e.key === 'Escape') { cancel(); btn.focus(); }
+      else if (e.key === 'Tab') cancel();
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(items.indexOf(document.activeElement) + 1) % items.length].focus();
+      }
+    };
   });
 }
 
@@ -1464,13 +1634,13 @@ async function viewMedia(view) {
               <tr data-id="${m.id}" class="${m.expired ? 'expired' : ''}">
                 <td class="check"><input type="checkbox" data-check></td>
                 <td class="mark" title="${m.expired ? 'Срок действия истёк — файл убран из плейлистов' : ''}"><span class="dot ${m.expired ? 'expired' : 'none'}"></span></td>
-                <td class="drag-cell">${m.type === 'image' ? `<img class="thumb clickable" data-preview loading="lazy" src="${fileUrl(m.id)}" title="Открыть">` : `<video class="thumb clickable" data-preview preload="metadata" muted src="${fileUrl(m.id)}#t=1" title="Открыть"></video>`}</td>
+                <td class="drag-cell">${thumb(m.id, m.type, 'class="thumb clickable" data-preview loading="lazy" title="Открыть"')}</td>
                 <td class="name-cell">
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     <button class="link file-name" data-preview title="Открыть">${esc(m.name)}</button>
-                    <button class="link" data-rename title="${m.widget ? 'Изменить виджет' : m.sheet ? 'Изменить меню' : 'Переименовать'}">${ic('edit')}</button>
+                    <button class="link" data-rename title="${m.widget ? 'Изменить виджет' : m.sheet ? 'Изменить меню' : m.type === 'html' ? 'Изменить код' : 'Переименовать'}">${ic('edit')}</button>
                   </div>
-                  ${m.widget ? widgetNote(m.widget) : m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${m.type === 'video' ? 'видео' : 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
+                  ${m.widget ? widgetNote(m.widget) : m.sheet ? sheetNote(m.sheet) : `<div class="muted small">${{ video: 'видео', html: 'HTML-код' }[m.type] ?? 'картинка'} · ${fmtSize(m.size)} · ${fmtDateTime(fromSqlUtc(m.createdAt))}</div>`}
                   ${m.folderId != null && m.folderId !== curFolder?.id && mediaFolder !== 'none' ? `<div class="folder-tag">${ic('folder')}${esc(tree.path(m.folderId))}</div>` : ''}
                   ${m.expired ? '<div class="expired-note">срок действия истёк</div>' : ''}
                 </td>
@@ -1574,16 +1744,18 @@ async function viewMedia(view) {
   const newEntries = (files) => files.map((f) => ({ file: f, name: f.name, status: 'wait', progress: 0, note: '' }));
   pageActions(`<input type="file" id="files" multiple accept="image/*,video/*" hidden>
     <button class="secondary" id="add-sheet" title="Меню с ценами или бизнес-ланчи из вашей таблицы">${ic('table')} Google Таблица</button>
-    <button class="secondary" id="add-widget" title="Часы, дата и прогноз погоды">${ic('weather')} Виджет</button>
+    <button class="secondary" id="add-widget" title="Часы, погода или свой HTML-код">${ic('weather')} Виджет</button>
     <button id="upload" title="${esc(curFolder ? `В папку «${tree.path(curFolder.id)}»` : 'В библиотеку, без папки')}">${ic('upload')} Загрузить файлы</button>`);
   $('#add-sheet').onclick = safe(async () => {
     if (!(await sheetDialog({ folderId: curFolder?.id ?? null }))) return;
     toast('Меню добавлено. Теперь добавьте его в плейлист');
     route();
   });
-  $('#add-widget').onclick = safe(async () => {
-    if (!(await widgetDialog({ folderId: curFolder?.id ?? null }))) return;
-    toast('Виджет добавлен. Теперь добавьте его в плейлист');
+  $('#add-widget').onclick = safe(async (e) => {
+    const kind = await widgetMenu(e.currentTarget);
+    const add = { weather: widgetDialog, html: htmlDialog }[kind];
+    if (!add || !(await add({ folderId: curFolder?.id ?? null }))) return;
+    toast(`${kind === 'html' ? 'HTML-код' : 'Виджет'} добавлен. Теперь добавьте его в плейлист`);
     route();
   });
   const picker = $('#files');
@@ -1806,6 +1978,8 @@ async function viewMedia(view) {
       ? safe(async () => { if (await widgetDialog({ m })) { toast('Виджет сохранён'); route(); } })
       : m.sheet
       ? safe(async () => { if (await sheetDialog({ m })) { toast('Меню сохранено'); route(); } })
+      : m.type === 'html'
+        ? safe(async () => { if (await htmlDialog({ m })) { toast('HTML-код сохранён'); route(); } })
       : () => startRename(tr, m);
     // Перетаскивание в папку слева — за любое место строки. Если строка отмечена, едут все отмеченные.
     tr.draggable = true;
@@ -1968,14 +2142,14 @@ function pickMedia({ media, folders, title }) {
   const visible = () => media.filter((m) =>
     (pickerFolder === 'all' || (pickerFolder === 'none' ? m.folderId == null : pickerIds.has(m.folderId))) &&
     (!search || m.name.toLocaleLowerCase('ru').includes(search))).sort(MEDIA_SORTS[pickerSort].cmp);
-  const lenLabel = (m) => (m.widget ? 'виджет' : m.sheet ? `меню из таблицы${screensOf(m) > 1 ? ` · страниц: ${screensOf(m)}` : ''}` : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
+  const lenLabel = (m) => (m.widget ? 'виджет' : m.sheet ? `меню из таблицы${screensOf(m) > 1 ? ` · страниц: ${screensOf(m)}` : ''}` : m.type === 'html' ? 'HTML-код' : m.type === 'image' ? 'картинка' : videoDurations.has(m.id) ? `видео · ${fmtClock(videoDurations.get(m.id))}` : 'видео');
   const summary = () => {
     const n = selected.length;
     let total = 0, unknown = false;
     const imgDur = Number($('[data-imgdur]', dlg).value) || IMAGE_DEFAULT_SEC;
     for (const id of selected) {
       const m = media.find((x) => x.id === id);
-      if (m.type === 'image') total += imgDur * screensOf(m);
+      if (m.type !== 'video') total += imgDur * screensOf(m);
       else if (videoDurations.has(id)) total += videoDurations.get(id);
       else unknown = true;
     }
@@ -1997,7 +2171,7 @@ function pickMedia({ media, folders, title }) {
     grid.innerHTML = list.length ? list.map((m) => `
       <div class="pick" data-id="${m.id}" title="${esc(m.name)} · добавлен ${fmtDateTime(fromSqlUtc(m.createdAt))}">
         <div class="pick-thumb">
-          ${m.type === 'image' ? `<img loading="lazy" src="${fileUrl(m.id)}" draggable="false">` : `<video preload="metadata" muted src="${fileUrl(m.id)}#t=1"></video>`}
+          ${thumb(m.id, m.type, 'loading="lazy" draggable="false"')}
           <span class="pick-num"></span>
         </div>
         <div class="pick-name">${esc(m.name)}</div>
@@ -2277,7 +2451,7 @@ async function viewPlaylists(view) {
       </div>
       <div class="row pl-summary" ${items.length ? '' : 'hidden'}>
         <span class="grow" id="pl-total"></span>
-        <button class="secondary" data-addwidget title="Часы, дата и прогноз погоды">${ic('weather')} Добавить виджет</button>
+        <button class="secondary" data-addwidget title="Часы, погода или свой HTML-код">${ic('weather')} Добавить виджет</button>
         <button class="secondary" data-addfiles>+ Добавить файлы</button>
       </div>
       <table class="playlist">
@@ -2287,7 +2461,7 @@ async function viewPlaylists(view) {
             <td class="handle" title="Перетащите, чтобы изменить порядок">${ic('grip')}</td>
             <td class="muted num">${i + 1}</td>
             <td class="muted small" data-start></td>
-            <td class="pic">${it.type === 'image' ? `<img class="thumb clickable" data-preview src="${fileUrl(it.mediaId)}" draggable="false" title="Открыть">` : `<video class="thumb clickable" data-preview preload="metadata" muted src="${fileUrl(it.mediaId)}#t=1" title="Открыть"></video>`}</td>
+            <td class="pic">${thumb(it.mediaId, it.type, 'class="thumb clickable" data-preview draggable="false" title="Открыть"')}</td>
             <td class="name-cell">${esc(it.name)}<div class="muted small" data-len></div>${it.expiresAt ? `<div class="muted small">до ${fmtDateTime(it.expiresAt)}</div>` : ''}</td>
             <td class="dur"><input type="number" min="1" value="${it.duration ?? ''}" placeholder="${it.type === 'video' ? 'до конца' : IMAGE_DEFAULT_SEC}" data-dur></td>
             <td class="row-actions">
@@ -2378,7 +2552,7 @@ async function viewPlaylists(view) {
       pl.name = $('#pl-name', editor).value;
       for (const id of r.ids) {
         const m = media.find((x) => x.id === id);
-        items.push({ mediaId: m.id, name: m.name, type: m.type, expiresAt: m.expiresAt, duration: m.type === 'image' ? r.imageDuration : null });
+        items.push({ mediaId: m.id, name: m.name, type: m.type, expiresAt: m.expiresAt, duration: m.type === 'video' ? null : r.imageDuration });
       }
       dirty = true;
       draw();
@@ -2386,7 +2560,8 @@ async function viewPlaylists(view) {
       editor.querySelector('tr[data-i]:last-child')?.scrollIntoView({ block: 'nearest' });
     })));
     editor.querySelectorAll('[data-addwidget]').forEach((b) => (b.onclick = safe(async () => {
-      const r = await widgetDialog({ withDuration: true });
+      const add = { weather: widgetDialog, html: htmlDialog }[await widgetMenu(b)];
+      const r = await add?.({ withDuration: true });
       if (!r) return;
       pl.name = $('#pl-name', editor).value;
       const m = (await api('/media')).find((x) => x.id === r.id);
@@ -2425,8 +2600,8 @@ async function viewPlaylists(view) {
       $('[data-start]', tr).textContent = unknown ? '—' : fmtClock(t);
       const screens = screensOf(mediaById.get(it.mediaId));
       const len = it.type === 'video' ? videoDurations.get(it.mediaId) : null;
-      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : screens > 1 ? `меню, страниц: ${screens} · время показа — для каждой` : '';
-      const d = it.duration ?? (it.type === 'image' ? IMAGE_DEFAULT_SEC : len);
+      $('[data-len]', tr).textContent = it.type === 'video' ? `видео${len ? ` · ${fmtClock(len)}` : ''}` : screens > 1 ? `меню, страниц: ${screens} · время показа — для каждой` : it.type === 'html' ? 'HTML-код' : '';
+      const d = it.duration ?? (it.type === 'video' ? len : IMAGE_DEFAULT_SEC);
       if (d == null) unknown = true;
       else t += d * screens;
     });

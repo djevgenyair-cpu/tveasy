@@ -24,7 +24,7 @@ class MediaInfo {
       );
 
   final int id;
-  final String type; // image | video | weather
+  final String type; // image | video | weather | html
   final int size;
   final String sha256;
   final String ext;
@@ -36,6 +36,7 @@ class MediaInfo {
   final WeatherWidgetInfo? weather;
 
   bool get isVideo => type == 'video';
+  bool get isHtml => type == 'html';
   bool isExpired(DateTime now) => expiresAt != null && !now.isBefore(expiresAt!);
 }
 
