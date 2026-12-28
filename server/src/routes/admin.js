@@ -9,6 +9,7 @@ import { tx } from '../db.js';
 import { menuTemplate, priceTemplate } from '../menu-template.js';
 import { nowIso, removeExpired } from '../expiry.js';
 import { PORTAL_CODE_LENGTH, normalizePublicUrl } from '../pairing.js';
+import { cityById, findCities } from '../weather.js';
 import { createZip, safeNames } from '../zip.js';
 
 const FORM_OVERHEAD = 4096;
@@ -33,7 +34,7 @@ const norm = (s) => String(s ?? '').trim().toLocaleLowerCase('ru');
 const nameTaken = (rows, name, exceptId = null) => rows.some((r) => r.id !== exceptId && norm(r.name) === norm(name));
 
 export default async function adminRoutes(app, { ctx }) {
-  const { db, auth, license, excess, subscription, pairing, storage, sheets, mediaDir } = ctx;
+  const { db, auth, license, excess, subscription, pairing, storage, sheets, weather, widgets, mediaDir } = ctx;
   const pairedCount = () => db.prepare('SELECT count(*) AS n FROM displays WHERE paired = 1').get().n;
   const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s ?? '').trim());
 
@@ -355,10 +356,11 @@ export default async function adminRoutes(app, { ctx }) {
     removeExpired(db);
     const now = nowIso();
     const menus = sheets.list();
+    const clocks = widgets.list();
     return db
       .prepare('SELECT id, name, type, mime, size, created_at AS createdAt, expires_at AS expiresAt, folder_id AS folderId FROM media ORDER BY id DESC')
       .all()
-      .map((m) => ({ ...m, expired: m.expiresAt != null && m.expiresAt <= now, sheet: menus.get(m.id) ?? null }));
+      .map((m) => ({ ...m, expired: m.expiresAt != null && m.expiresAt <= now, sheet: menus.get(m.id) ?? null, widget: clocks.get(m.id) ?? null }));
   });
 
   // ---------- Меню из Google Таблицы ----------
@@ -401,6 +403,37 @@ export default async function adminRoutes(app, { ctx }) {
     return { ok: true };
   });
 
+  // ---------- Виджет «Часы и погода» ----------
+  // Список приходит вместе с медиа (поле widget). Тело: { clock, date, weather, cityId, name, folderId? }.
+  const viaWidgets = (fn) => {
+    try {
+      return fn();
+    } catch (e) {
+      throw e.widget ? bad(e.message) : e;
+    }
+  };
+  app.get('/widgets/cities', async (req) => findCities(req.query.q));
+  /** ?city= → погода города для просмотра в окне виджета. */
+  app.get('/widgets/weather', async (req) => {
+    const city = cityById(req.query.city);
+    if (!city) throw notFound();
+    await weather.refresh(city);
+    return { ...weather.forecast(city), error: weather.error(city) };
+  });
+  app.post('/widgets', async (req) => {
+    const body = req.body ?? {};
+    const shortage = storage.shortage(1);
+    if (shortage) throw storageError(shortage);
+    const name = sheetName(body.name);
+    return { id: viaWidgets(() => widgets.create(body, { name, folderId: mediaFolders.check(body.folderId) })) };
+  });
+  app.put('/widgets/:id', async (req) => {
+    if (!widgets.has(id(req))) throw notFound();
+    const name = sheetName(req.body?.name, id(req));
+    viaWidgets(() => widgets.update(id(req), req.body, name));
+    return { ok: true };
+  });
+
   // Частичное обновление: { name?, expiresAt?, folderId? }. Истёкший файл сразу убирается из плейлистов.
   app.put('/media/:id', async (req) => {
     const m = db.prepare('SELECT id, name FROM media WHERE id = ?').get(id(req));
@@ -408,10 +441,11 @@ export default async function adminRoutes(app, { ctx }) {
     const body = req.body || {};
     if ('name' in body) {
       const name = String(body.name ?? '').trim();
-      const ext = sheets.has(m.id) ? '' : path.extname(m.name);
+      const made = sheets.has(m.id) || widgets.has(m.id); // не загруженный файл: имя без расширения
+      const ext = made ? '' : path.extname(m.name);
       if (!name || name === ext) throw bad('Введите имя');
       if (name.length > 200 || /[\\/\u0000-\u001f]/.test(name)) throw bad('Недопустимое имя файла');
-      if (!sheets.has(m.id) && path.extname(name).toLowerCase() !== ext.toLowerCase()) throw bad(`Расширение должно остаться ${ext || '(без расширения)'}`);
+      if (!made && path.extname(name).toLowerCase() !== ext.toLowerCase()) throw bad(`Расширение должно остаться ${ext || '(без расширения)'}`);
       if (nameTaken(db.prepare('SELECT id, name FROM media').all(), name, m.id)) {
         throw new HttpError(409, `Файл «${name}» уже есть в библиотеке`);
       }
@@ -523,7 +557,7 @@ export default async function adminRoutes(app, { ctx }) {
   const ZIP_TTL = 10 * 60_000;
   const zipEntries = (ids) => {
     const get = db.prepare('SELECT name, filename, created_at AS createdAt FROM media WHERE id = ?');
-    const rows = ids.flatMap((i) => sheets.downloads(i) ?? get.get(i) ?? []).flatMap((m) => {
+    const rows = ids.filter((i) => !widgets.has(i)).flatMap((i) => sheets.downloads(i) ?? get.get(i) ?? []).flatMap((m) => {
       const file = path.join(mediaDir, m.filename);
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       return stat ? [{ name: m.name, path: file, size: stat.size, date: new Date(`${m.createdAt.replace(' ', 'T')}Z`) }] : [];

@@ -110,6 +110,22 @@ export function openDb(file) {
       sha256   TEXT NOT NULL,
       PRIMARY KEY (media_id, day)
     );
+
+    -- Виджет «Часы и погода»: запись в media (type = image, файл — обложка) и настройки, см. widgets.js.
+    CREATE TABLE IF NOT EXISTS weather_widgets (
+      media_id     INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      show_clock   INTEGER NOT NULL,
+      show_date    INTEGER NOT NULL,
+      show_weather INTEGER NOT NULL,
+      city_id      TEXT                         -- номер из cities.json; NULL — время устройства, без погоды
+    );
+    CREATE TABLE IF NOT EXISTS weather (
+      city_id  TEXT PRIMARY KEY,
+      data     TEXT,                            -- последний прогноз, см. weather.js
+      modified TEXT,                            -- Last-Modified этого прогноза
+      next_at  INTEGER NOT NULL,                -- раньше не спрашивать (мс)
+      error    TEXT
+    );
   `);
 
   // Миграции для баз, созданных предыдущими версиями.
@@ -142,6 +158,10 @@ export function openDb(file) {
   if (!displayCols.includes('muted')) {
     // 1 — плеер играет видео без звука.
     db.exec('ALTER TABLE displays ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!displayCols.includes('features')) {
+    // Что умеет плеер, кроме картинок и видео, через пробел: заголовок X-Player-Features.
+    db.exec('ALTER TABLE displays ADD COLUMN features TEXT');
   }
   if (!displayCols.includes('frozen_manifest')) {
     // Последний манифест экрана, на который не хватает лицензий: см. excess.js.

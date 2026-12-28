@@ -28,6 +28,8 @@ class Api {
         if (token != null) 'Authorization': 'Bearer $token',
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
+        // Что плеер умеет, кроме картинок и видео: без этого сервер такие элементы не пришлёт.
+        'X-Player-Features': 'weather',
       };
 
   Map<String, dynamic> _decode(http.Response r) {
