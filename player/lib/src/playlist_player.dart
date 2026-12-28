@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import 'cache.dart';
 import 'models.dart';
+import 'weather_view.dart';
 
 /// Проигрывает плейлист по кругу. Один экземпляр Player используется
 /// для всех видео, картинки рисуются поверх него.
@@ -138,7 +139,13 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> {
           Video(controller: _video, controls: NoVideoControls, fill: Colors.black),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 500),
-            child: (current != null && !current.isVideo && file != null)
+            child: current?.weather != null
+                ? WeatherView(
+                    key: ValueKey('weather-${current!.id}'),
+                    info: current.weather!,
+                    forecast: widget.manifest.forecasts[current.weather!.cityId],
+                  )
+                : (current != null && !current.isVideo && file != null)
                 ? Image.file(
                     file,
                     key: ValueKey(file.path),

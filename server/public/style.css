@@ -787,7 +787,7 @@ dialog#ask.wide { width: min(92vw, 620px); }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 
 /* ============ Меню из Google Таблицы ============ */
-dialog#sheet-dlg { width: min(94vw, 1040px); }
+dialog#sheet-dlg, dialog#widget-dlg { width: min(94vw, 1040px); }
 .sheet-cols { display: grid; grid-template-columns: minmax(0, 370px) minmax(0, 1fr); gap: 24px; margin: 12px 0; }
 .sheet-fields { display: grid; gap: 14px; align-content: start; }
 .sheet-fields p { margin: -6px 0 0; }
@@ -808,4 +808,13 @@ dialog#sheet-dlg { width: min(94vw, 1040px); }
 .name-cell .sheet-old { margin: 2px 0 0; }
 .day-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .day-tabs button.secondary[aria-pressed="true"], .day-tabs button.secondary[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.city-box { position: relative; }
+.city-box ul { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 6px; list-style: none; max-height: 290px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 14px 34px rgb(0 0 0 / .22); }
+.city-box li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.city-box li:hover, .city-box li[aria-selected="true"] { background: var(--surface-2); }
+.w-parts { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.w-parts legend { margin-bottom: 8px; padding: 0; }
+.w-view { display: block; max-width: 100%; max-height: 56vh; margin: 0 auto; border-radius: 8px; }
+.sheet-view .w-view + p { margin: 10px 0 0; }
+
 @media (max-width: 760px) { .sheet-cols { grid-template-columns: minmax(0, 1fr); } }
