@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'cache.dart';
 import 'html_view.dart';
 import 'models.dart';
+import 'video_watch.dart';
 import 'weather_view.dart';
 
 /// Видеопроигрыватель. Их не больше двух на всё время показа: пока один доигрывает видео, второй
@@ -100,7 +101,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   /// Страницу показываем и недогруженной: она может ждать медленный сайт.
   static const _htmlTimeout = Duration(seconds: 8);
-  static const _videoGrace = Duration(seconds: 5);
+  static const _watchStep = Duration(milliseconds: 500);
 
   /// Запас от «файл открыт» до первого кадра на экране.
   static const _settle = Duration(milliseconds: 400);
@@ -131,6 +132,8 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   Timer? _endTimer; // пора сменить текущий
   Timer? _prepareTimer; // пора готовить следующий
+  Timer? _watchTimer; // следит за видео, которое играет до конца
+  VideoWatch? _watch;
   Timer? _nextTimer; // следующий не подготовился
   Timer? _settleTimer;
 
@@ -187,9 +190,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
       }))
       ..add(d.player.stream.duration.listen((length) {
         final next = _next;
-        if (identical(_current?.deck, d)) {
-          _planEnd();
-        } else if (next != null && identical(next.deck, d) && !next.ready && length > Duration.zero) {
+        if (next != null && identical(next.deck, d) && !next.ready && length > Duration.zero) {
           // Файл открылся: ошибка до этого (например, нет звука) показу не мешает.
           _nextTimer?.cancel();
           _nextTimer = Timer(_prepareTimeout, () => _onFailed(next));
@@ -203,7 +204,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
         debugPrint('Ошибка воспроизведения: $e');
         final next = _next;
         if (identical(_current?.deck, d)) {
-          _scheduleEnd(const Duration(seconds: 2));
+          _watch?.onError();
         } else if (next != null && identical(next.deck, d) && !next.ready) {
           _nextTimer?.cancel();
           _nextTimer = Timer(const Duration(seconds: 2), () => _onFailed(next));
@@ -234,28 +235,40 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
   /// Назначает смену текущего элемента и подготовку следующего.
   void _planEnd() {
     final current = _current;
-    if (current == null || _due) return;
-    final custom = current.custom;
-    Duration end;
-    if (custom != null) {
-      end = Duration(seconds: custom);
-    } else if (!current.media.isVideo) {
-      end = const Duration(seconds: _defaultImageSeconds);
-    } else {
-      end = current.deck!.player.state.duration;
-    }
-    final known = end > Duration.zero;
-    // Ни одно видео не должно «повесить» экран: если оно не сообщит о завершении, сработает таймер.
-    _scheduleEnd(!known
-        ? _prepareTimeout
-        : current.media.isVideo && custom == null
-            ? end + _videoGrace
-            : end);
+    _endTimer?.cancel();
     _prepareTimer?.cancel();
-    if (known) {
-      final wait = end - _lead;
-      _prepareTimer = Timer(wait.isNegative ? Duration.zero : wait, _prepare);
+    _stopWatch();
+    if (current == null || _due) return;
+    if (current.media.isVideo && current.custom == null) {
+      _watchVideo(current.deck!.player);
+      return;
     }
+    final end = Duration(seconds: current.custom ?? _defaultImageSeconds);
+    _scheduleEnd(end);
+    final wait = end - _lead;
+    _prepareTimer = Timer(wait.isNegative ? Duration.zero : wait, _prepare);
+  }
+
+  /// Видео до конца: сменится, когда проигрыватель сообщит о завершении. Следующий элемент готовим
+  /// по позиции в видео, а не по часам.
+  void _watchVideo(Player player) {
+    final watch = _watch = VideoWatch();
+    var prepared = false;
+    _watchTimer = Timer.periodic(_watchStep, (_) {
+      final PlayerState(:position, :duration) = player.state;
+      if (watch.tick(_watchStep, position, duration)) {
+        debugPrint('Видео остановилось на $position из $duration');
+        _advance();
+      } else if (!prepared && position > Duration.zero && duration > Duration.zero && duration - position <= _lead) {
+        prepared = true;
+        _prepare();
+      }
+    });
+  }
+
+  void _stopWatch() {
+    _watchTimer?.cancel();
+    _watch = null;
   }
 
   /// Время текущего элемента вышло.
@@ -263,6 +276,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     if (!mounted) return;
     _due = true;
     _endTimer?.cancel();
+    _stopWatch();
     if (_next == null) {
       _prepare();
     } else if (_next!.ready) {
@@ -452,7 +466,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   @override
   void dispose() {
-    for (final t in [_endTimer, _prepareTimer, _nextTimer, _settleTimer]) {
+    for (final t in [_endTimer, _prepareTimer, _watchTimer, _nextTimer, _settleTimer]) {
       t?.cancel();
     }
     _fade.dispose();
