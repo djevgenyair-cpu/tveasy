@@ -13,7 +13,7 @@ import 'weather.dart';
 /// Такой же вид рисует админка для просмотра (server/public/widget.js): числа и порядок слоёв у них одинаковые,
 /// поэтому менять их нужно в обоих местах. Всё движение считается от времени, без накопленного состояния.
 class WeatherView extends StatefulWidget {
-  const WeatherView({super.key, required this.info, this.forecast, this.clock = DateTime.now, this.animate = true});
+  const WeatherView({super.key, required this.info, this.forecast, this.clock = DateTime.now, this.animate = true, this.still = false});
 
   final WeatherWidgetInfo info;
   final Forecast? forecast;
@@ -21,6 +21,9 @@ class WeatherView extends StatefulWidget {
 
   /// false — застывшее небо (для тестов).
   final bool animate;
+
+  /// Слабая приставка: небо стоит, часы и прогноз обновляются.
+  final bool still;
 
   @override
   State<WeatherView> createState() => _WeatherViewState();
@@ -45,13 +48,17 @@ class _WeatherViewState extends State<WeatherView> with SingleTickerProviderStat
     super.initState();
     _loadClouds();
     if (!widget.animate) return;
-    _ticker.start();
+    if (!widget.still) _ticker.start();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) => _update());
   }
 
   @override
   void didUpdateWidget(WeatherView old) {
     super.didUpdateWidget(old);
+    if (widget.animate && old.still != widget.still) {
+      _last = Duration.zero;
+      widget.still ? _ticker.stop() : _ticker.start();
+    }
     _content = _build();
     _loadClouds();
   }

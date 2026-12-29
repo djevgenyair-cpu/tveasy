@@ -112,6 +112,7 @@ const ICONS = {
   trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7m-7.8 0 .9 12.2h8.8L17.3 7"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   folderPlus: '<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  lite: '<path d="M4.5 17.5a8.5 8.5 0 1 1 15 0"/><path d="M12 14 7.8 9.8"/><circle cx="12" cy="14" r="1.4"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
   calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
@@ -914,6 +915,11 @@ async function viewDisplays(view) {
   const soundBtn = (d) => `<button type="button" class="snd-btn${d.muted ? ' muted' : ''}" data-snd
     title="${d.muted ? 'Звук выключен — нажмите, чтобы включить' : 'Звук включён — нажмите, чтобы выключить'}"
     aria-pressed="${d.muted ? 'true' : 'false'}">${ic(d.muted ? 'mute' : 'sound')}</button>`;
+  const liteBtn = (d) => `<button type="button" class="snd-btn${d.lite ? ' on' : ''}" data-lite
+    title="${d.lite ? 'Облегчённый показ включён — нажмите, чтобы вернуть обычный' : 'Слабая приставка: облегчить фото, видео и анимацию'}"
+    aria-label="Слабая приставка" aria-pressed="${d.lite ? 'true' : 'false'}">${ic('lite')}</button>`;
+  const liteNote = (d) => (d.lite ? (d.canLite ? '<div class="muted small">слабая приставка</div>'
+    : '<div class="small warn-text" title="Облегчённый показ заработает после обновления плеера">обновите плеер</div>') : '');
   const playingCell = (d) => {
     const np = nowPlaying(d);
     if (!np) return `<div class="d-now"><span class="muted small">Ничего не играет · <a href="#schedule">расписание</a></span></div>`;
@@ -969,7 +975,7 @@ async function viewDisplays(view) {
           ${displays.length === 0 ? `<p class="muted">${allDisplays.length ? 'В этой группе нет экранов.' : 'Экранов пока нет. Запустите плеер: через несколько секунд он покажет код. Потом нажмите «Добавить экран».'}</p>` : `
           ${overNote}
           <div class="dlist">
-            <div class="dhead"><span></span><span>Экран</span><span>Группа</span><span>Плейлист</span><span>Сейчас играет</span><span title="Звук">Звук</span><span></span></div>
+            <div class="dhead"><span></span><span>Экран</span><span>Группа</span><span>Плейлист</span><span>Сейчас играет</span><span title="Звук">Звук</span><span title="Слабая приставка: облегчённый показ">${ic('lite')}</span><span></span></div>
             ${displays.map((d) => `
               <div class="drow" data-id="${d.id}">
                 <div class="handle" title="Перетащите в другую группу">${ic('grip')}</div>
@@ -980,16 +986,19 @@ async function viewDisplays(view) {
                     <div class="muted small d-meta">${isOnline(d) ? '<span class="ok-text">онлайн</span>' : `<span title="Последняя связь">${d.lastSeen ? `был ${esc(fmtDateTime(fromSqlUtc(d.lastSeen)))}` : 'не в сети'}</span>`}
                       · ${esc([d.platform, d.appVersion].filter(Boolean).join(' ') || '—')}${d.ip ? ` · ${esc(d.ip)}` : ''}</div>
                     ${d.over ? `<div class="small warn-text">${d.over === 'frozen' ? 'нет лицензии, без обновлений' : 'не хватает лицензии'}</div>` : ''}
+                    <div data-lite-note>${liteNote(d)}</div>
                   </div>
                 </div>
                 <select data-f="groupId" title="Группа">${options(groups, d.groupId, '— без группы —')}</select>
                 <select data-f="playlistId" title="Плейлист">${playlistOptions(playlists, folders, d.playlistId, NO_PLAYLIST)}</select>
                 ${playingCell(d)}
                 ${soundBtn(d)}
+                ${liteBtn(d)}
                 <button class="danger icon" data-del title="Удалить экран"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
               </div>`).join('')}
           </div>
-          <p class="muted small">Если экрану выбран плейлист, он играет всегда, вместо расписания группы.</p>`}
+          <p class="muted small">Если экрану выбран плейлист, он играет всегда, вместо расписания группы.
+          Показ подтормаживает? Отметьте экран кнопкой ${ic('lite', 'inline')} «Слабая приставка»: плеер облегчит фото, видео, погоду и анимацию.</p>`}
         </section>
       </div>
     </div>
@@ -1159,25 +1168,34 @@ async function viewDisplays(view) {
         location.hash = '#playlists';
       };
     }
-    const snd = $('[data-snd]', tr);
-    snd.onclick = safe(async () => {
-      const d = allDisplays.find((x) => x.id === Number(tr.dataset.id));
-      const muted = !d.muted;
-      snd.disabled = true;
-      try {
-        await api(`/displays/${d.id}`, { method: 'PUT', body: { muted } });
-      } finally {
-        snd.disabled = false;
-      }
-      d.muted = muted ? 1 : 0;
-      const fresh = document.createElement('div');
-      fresh.innerHTML = soundBtn(d);
-      const b = fresh.firstElementChild;
-      snd.className = b.className;
-      snd.title = b.title;
-      snd.setAttribute('aria-pressed', b.getAttribute('aria-pressed'));
-      snd.innerHTML = b.innerHTML;
-      toast(`«${d.name}»: ${muted ? 'звук выключен' : 'звук включён'} — экран применит в течение 30 секунд`);
+    // Кнопка-переключатель: обновляется на месте, без перерисовки списка. flag — поле экрана.
+    const toggle = (btn, flag, html, done) => {
+      btn.onclick = safe(async () => {
+        const d = allDisplays.find((x) => x.id === Number(tr.dataset.id));
+        const value = !d[flag];
+        btn.disabled = true;
+        try {
+          await api(`/displays/${d.id}`, { method: 'PUT', body: { [flag]: value } });
+        } finally {
+          btn.disabled = false;
+        }
+        d[flag] = value ? 1 : 0;
+        const fresh = document.createElement('div');
+        fresh.innerHTML = html(d);
+        const b = fresh.firstElementChild;
+        btn.className = b.className;
+        btn.title = b.title;
+        btn.setAttribute('aria-pressed', b.getAttribute('aria-pressed'));
+        btn.innerHTML = b.innerHTML;
+        done(d);
+      });
+    };
+    toggle($('[data-snd]', tr), 'muted', soundBtn, (d) =>
+      toast(`«${d.name}»: ${d.muted ? 'звук выключен' : 'звук включён'} — экран применит в течение 30 секунд`));
+    toggle($('[data-lite]', tr), 'lite', liteBtn, (d) => {
+      $('[data-lite-note]', tr).innerHTML = liteNote(d);
+      toast(d.lite && !d.canLite ? `«${d.name}»: обновите плеер, эта версия не умеет облегчённый показ`
+        : `«${d.name}»: ${d.lite ? 'облегчённый' : 'обычный'} показ — экран применит в течение 30 секунд`);
     });
     $('[data-del]', tr).onclick = safe(async () => {
       if (!(await askConfirm('Удалить экран?', { text: 'Устройство покажет новый код привязки — его можно будет добавить заново.' }))) return;

@@ -177,6 +177,10 @@ export function openDb(file) {
     // 1 — плеер играет видео без звука.
     db.exec('ALTER TABLE displays ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   }
+  if (!displayCols.includes('lite')) {
+    // 1 — слабая приставка: плеер показывает всё в облегчённом виде.
+    db.exec('ALTER TABLE displays ADD COLUMN lite INTEGER NOT NULL DEFAULT 0');
+  }
   if (!displayCols.includes('features')) {
     // Что умеет плеер, кроме картинок и видео, через пробел: заголовок X-Player-Features.
     db.exec('ALTER TABLE displays ADD COLUMN features TEXT');

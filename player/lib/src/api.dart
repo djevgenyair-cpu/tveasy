@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-const appVersion = '0.13.3';
+const appVersion = '0.14.0';
 
 class ApiException implements Exception {
   ApiException(this.status, this.message);
@@ -28,8 +28,9 @@ class Api {
         if (token != null) 'Authorization': 'Bearer $token',
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
-        // Что плеер умеет, кроме картинок и видео: без этого сервер такие элементы не пришлёт.
-        'X-Player-Features': 'weather html',
+        // Что плеер умеет, кроме картинок и видео: без weather и html сервер такие элементы не пришлёт,
+        // без lite админка попросит обновить плеер на слабой приставке.
+        'X-Player-Features': 'weather html lite',
       };
 
   Map<String, dynamic> _decode(http.Response r) {

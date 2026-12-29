@@ -15,7 +15,7 @@ export const HTML_MIME = 'text/html';
 /** Тип медиа для плеера и админки: в колонке media.type у HTML-кода остаётся image. */
 export const mediaType = (m = 'media') => `CASE WHEN ${m}.mime = '${HTML_MIME}' THEN 'html' ELSE ${m}.type END`;
 
-const PAGE_VERSION = 1; // увеличить, если меняется page(): страницы пересоберутся при запуске сервера
+const PAGE_VERSION = 2; // увеличить, если меняется page(): страницы пересоберутся при запуске сервера
 export const MAX_CODE = 1024 * 1024;
 const ZOOMS = [50, 75, 100, 125, 150, 200, 300, 400];
 
@@ -48,11 +48,23 @@ body{color:${isDark(background) ? '#fff' : '#111'};font:32px/1.35 system-ui,sans
 </style></head><body>${center ? `<div>${code}</div>` : code}</body></html>`;
 }
 
+const LITE = `<script>(function(){
+try{Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:function(){return 2/3}})}catch(e){}
+var raf=window.requestAnimationFrame.bind(window),calls=new Map(),now=new Map(),id=0,last=-1e9,on=false;
+function tick(t){if(t-last<29)return raf(tick);last=t;on=false;now=calls;calls=new Map();
+now.forEach(function(f){try{f(t)}catch(e){setTimeout(function(){throw e})}})}
+window.requestAnimationFrame=function(f){calls.set(++id,f);if(!on){on=true;raf(tick)}return id};
+window.cancelAnimationFrame=function(i){calls.delete(i);now.delete(i)};
+})()</script><style>*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}</style>`;
+
 /**
  * Страница для экрана. Код живёт во вложенном окне, у которого короткая сторона всегда 1080 точек (с поправкой
  * на масштаб): на телевизоре, планшете и в окне просмотра он выглядит одинаково. sandbox не даёт коду увести
  * экран на другой сайт или остановить показ окном alert. Прозрачный слой сверху прячет указатель мыши и
  * не пропускает касания. Раз в полчаса и при появлении сети код загружается заново.
+ *
+ * Плеер на слабой приставке открывает страницу с ?lite: код получает LITE раньше своих скриптов. Кадров не больше
+ * 30 в секунду, для canvas экран выглядит как 720p, размытие фона под элементами выключено.
  */
 export function page(w) {
   return `<!doctype html>
@@ -65,6 +77,7 @@ div{position:absolute;inset:0;cursor:none}</style></head>
 var f=document.querySelector('iframe');
 function fit(){var w=innerWidth,h=innerHeight,s=Math.min(w,h)/1080*${w.zoom / 100};if(!s)return;f.style.width=Math.ceil(w/s)+'px';f.style.height=Math.ceil(h/s)+'px';f.style.transform='scale('+s+')'}
 function load(){f.srcdoc=f.getAttribute('srcdoc')}
+if(/[?&]lite/.test(location.search))f.srcdoc=f.getAttribute('srcdoc').replace(/^(\\s|<\\!--[^]*?-->)*(<!doctype[^>]*>)?/i,function(m){return m+${JSON.stringify(LITE).replace(/</g, '\\u003c')}});
 addEventListener('resize',fit);addEventListener('online',load);setInterval(load,1800000);fit()
 })()</script></body></html>
 `;

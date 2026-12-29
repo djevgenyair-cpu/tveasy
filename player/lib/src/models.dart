@@ -99,7 +99,7 @@ class ScheduleEntry {
 }
 
 class Manifest {
-  Manifest({required this.version, required this.displayName, required this.playlists, required this.media, required this.schedule, this.muted = false, this.notice, this.weatherJson = '{}'});
+  Manifest({required this.version, required this.displayName, required this.playlists, required this.media, required this.schedule, this.muted = false, this.lite = false, this.notice, this.weatherJson = '{}'});
 
   factory Manifest.fromJson(Map<String, dynamic> j) => Manifest(
         version: j['version'] as String,
@@ -108,6 +108,7 @@ class Manifest {
         media: (j['media'] as List).map((e) => MediaInfo.fromJson(e as Map<String, dynamic>)).toList(),
         schedule: (j['schedule'] as List).map((e) => ScheduleEntry.fromJson(e as Map<String, dynamic>)).toList(),
         muted: j['muted'] == true,
+        lite: j['lite'] == true,
         notice: j['notice'] as String?,
         weatherJson: jsonEncode(j['weather'] ?? const <String, dynamic>{}),
       );
@@ -120,6 +121,9 @@ class Manifest {
 
   /// Видео без звука (переключается в админке, не входит в version).
   final bool muted;
+
+  /// Слабая приставка: показываем всё в облегчённом виде (переключается в админке, не входит в version).
+  final bool lite;
 
   /// Предупреждение сервера поверх показа, например о неоплаченной подписке (не входит в version).
   final String? notice;
