@@ -404,7 +404,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     old?.deck?.player.pause();
     next.deck?.player.play();
     _started();
-    if (old == null || old.media.isHtml || _lite) {
+    if (old == null || old.media.isHtml || (_lite && !next.media.isHtml)) {
       _dropOutgoing(); // встроенный браузер растворять умеют не все системы, а слабой приставке это тяжело
     } else {
       _fade.forward(from: 0);
@@ -541,7 +541,8 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
             else
               FadeTransition(
                 key: l.key,
-                opacity: identical(l, _outgoing) ? ReverseAnimation(_fade) : kAlwaysCompleteAnimation,
+                // На слабой приставке прежний файл просто закрывает собой страницу, пока браузер её не нарисует.
+                opacity: identical(l, _outgoing) && !_lite ? ReverseAnimation(_fade) : kAlwaysCompleteAnimation,
                 child: ColoredBox(color: Colors.black, child: _content(l)),
               ),
         ],
