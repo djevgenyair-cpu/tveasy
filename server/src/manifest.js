@@ -77,6 +77,6 @@ export function buildManifest(db, display, { weather, features = [] } = {}) {
   // Прогнозы по городам виджетов: { номер города: { offset, hours, days } }.
   const cities = [...new Set(media.map((m) => m.widget?.city?.id).filter(Boolean))].map(cityById);
   const forecasts = Object.fromEntries(cities.map((c) => [c.id, weather.forecast(c)]));
-  // Звук и погода не входят в version: их изменение не перезапускает показ на экране.
-  return { version, muted: !!display.muted, ...(cities.length ? { weather: forecasts } : {}), ...body };
+  // Звук, облегчённый показ и погода не входят в version: их изменение не перезапускает показ на экране.
+  return { version, muted: !!display.muted, lite: !!display.lite, ...(cities.length ? { weather: forecasts } : {}), ...body };
 }

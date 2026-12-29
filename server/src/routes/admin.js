@@ -881,7 +881,7 @@ export default async function adminRoutes(app, { ctx }) {
     const over = excess.state();
     return db
       .prepare(
-        `SELECT d.id, d.name, d.group_id AS groupId, g.name AS groupName, d.playlist_id AS playlistId, d.muted,
+        `SELECT d.id, d.name, d.group_id AS groupId, g.name AS groupName, d.playlist_id AS playlistId, d.muted, d.lite, d.features,
                 d.platform, d.app_version AS appVersion,
                 d.ip, d.last_seen AS lastSeen,
                 CAST(strftime('%s', 'now') - strftime('%s', d.last_seen) AS INTEGER) AS seenAgo
@@ -889,6 +889,8 @@ export default async function adminRoutes(app, { ctx }) {
          WHERE d.paired = 1 ORDER BY d.name`,
       )
       .all()
+      // canLite — плеер умеет облегчённый показ; старый его не замечает.
+      .map(({ features, ...d }) => ({ ...d, canLite: String(features ?? '').split(' ').includes('lite') }))
       .map((d) => (over.ids.has(d.id) ? { ...d, over: over.frozen ? 'frozen' : 'grace', freezeAt: over.freezeAt } : { ...d, over: null }));
   });
 
@@ -955,9 +957,10 @@ export default async function adminRoutes(app, { ctx }) {
   });
 
   app.put('/displays/:id', async (req) => {
-    // Только звук: { muted }.
-    if (req.body && 'muted' in req.body && !('name' in req.body)) {
-      const r = db.prepare('UPDATE displays SET muted = ? WHERE id = ? AND paired = 1').run(req.body.muted ? 1 : 0, id(req));
+    // Только звук { muted } или только облегчённый показ { lite }.
+    for (const flag of ['muted', 'lite']) {
+      if (!req.body || !(flag in req.body) || 'name' in req.body) continue;
+      const r = db.prepare(`UPDATE displays SET ${flag} = ? WHERE id = ? AND paired = 1`).run(req.body[flag] ? 1 : 0, id(req));
       if (r.changes === 0) throw notFound();
       return { ok: true };
     }

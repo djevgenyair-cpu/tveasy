@@ -21,6 +21,39 @@ class _Deck {
   late final VideoController video;
   final subs = <StreamSubscription<Object?>>[];
 
+  /// Прежние значения настроек, изменённых для слабой приставки; пусто — обычный показ.
+  final _saved = <String, String>{};
+  Future<void> _tuning = Future.value();
+
+  /// Меньше работы видеокарте (простое масштабирование без доводки цвета) и процессору, если
+  /// аппаратного декодера для файла нет. Настройки декодера действуют со следующего видео.
+  static const _light = {
+    'scale': 'bilinear',
+    'cscale': 'bilinear',
+    'dscale': 'bilinear',
+    'dither-depth': 'no',
+    'correct-downscaling': 'no',
+    'linear-downscaling': 'no',
+    'sigmoid-upscaling': 'no',
+    'hdr-compute-peak': 'no',
+    'vd-lavc-fast': 'yes',
+    'vd-lavc-skiploopfilter': 'nonref',
+  };
+
+  Future<void> tune({required bool lite}) => _tuning = _tuning.then((_) async {
+        final p = player.platform;
+        if (p is! NativePlayer || lite == _saved.isNotEmpty) return;
+        for (final MapEntry(:key, :value) in (lite ? _light : Map.of(_saved)).entries) {
+          try {
+            if (lite) _saved[key] = await p.getProperty(key);
+            await p.setProperty(key, value);
+          } catch (e) {
+            debugPrint('Настройка видео $key: $e');
+          }
+        }
+        if (!lite) _saved.clear();
+      });
+
   void dispose() {
     for (final s in subs) {
       s.cancel();
@@ -73,6 +106,9 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
   static const _settle = Duration(milliseconds: 400);
   static const _retry = Duration(seconds: 5);
 
+  /// Крупнее Full HD картинки на слабой приставке не раскодируем.
+  static const _liteShortSide = 1080.0;
+
   late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 500))
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) _dropOutgoing();
@@ -100,6 +136,8 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   /// Устройство не умеет аппаратно декодировать два видео сразу (бывает на дешёвых приставках).
   bool _singleDecoder = false;
+
+  bool get _lite => widget.manifest.lite;
   final _decoderChecked = <int>{};
 
   /// Когда HTML не показался: такие элементы пропускаем и пробуем снова через [_htmlRetry].
@@ -119,6 +157,11 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     if (old.manifest.muted != widget.manifest.muted) {
       for (final d in _decks) {
         _applyVolume(d);
+      }
+    }
+    if (old.manifest.lite != widget.manifest.lite) {
+      for (final d in _decks) {
+        unawaited(d.tune(lite: _lite));
       }
     }
     if (old.manifest.version != widget.manifest.version || old.playlist.id != widget.playlist.id) {
@@ -167,6 +210,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
         }
       }));
     _applyVolume(d);
+    if (_lite) unawaited(d.tune(lite: true));
     _decks.add(d);
     return d;
   }
@@ -250,11 +294,12 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     final layer = _Layer(media, widget.cache.fileFor(media), custom);
     final current = _current;
     final same = current != null && !media.isVideo && current.media.id == media.id && current.file.path == layer.file.path;
-    final afterVideo = media.isVideo && (current?.media.isVideo ?? false);
+    // Два видео сразу слабая приставка не потянет: следующее открываем на месте предыдущего.
+    final reopen = media.isVideo && (current?.media.isVideo ?? false) && (_singleDecoder || _lite);
 
     // Заранее готовим только картинки и видео. Код страницы не должен выполняться, пока её не видно,
     // а виджет погоды готов сразу и зря нагружал бы графику.
-    if (!_due && (same || media.isHtml || media.weather != null || (afterVideo && _singleDecoder))) return;
+    if (!_due && (same || media.isHtml || media.weather != null || reopen)) return;
     _index = index;
 
     if (same) {
@@ -270,7 +315,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
       return;
     }
 
-    if (afterVideo && _singleDecoder) {
+    if (reopen) {
       layer.deck = current!.deck;
       setState(() => _current = layer);
       _open(layer, play: true);
@@ -345,8 +390,8 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     old?.deck?.player.pause();
     next.deck?.player.play();
     _started();
-    if (old == null || old.media.isHtml) {
-      _dropOutgoing(); // встроенный браузер растворять умеют не все системы
+    if (old == null || old.media.isHtml || _lite) {
+      _dropOutgoing(); // встроенный браузер растворять умеют не все системы, а слабой приставке это тяжело
     } else {
       _fade.forward(from: 0);
     }
@@ -419,7 +464,8 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   Widget _image(_Layer layer) {
     // Декодируем сразу в размер экрана: фото с камеры иначе занимает сотни мегабайт.
-    final screen = View.of(context).physicalSize;
+    var screen = View.of(context).physicalSize;
+    if (_lite && screen.shortestSide > _liteShortSide) screen *= _liteShortSide / screen.shortestSide;
     ImageProvider image = FileImage(layer.file);
     if (!screen.isEmpty) {
       image = ResizeImage(image, width: screen.width.ceil(), height: screen.height.ceil(), policy: ResizeImagePolicy.fit);
@@ -427,6 +473,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
     return Image(
       image: image,
       fit: BoxFit.contain,
+      filterQuality: _lite ? FilterQuality.low : FilterQuality.medium,
       width: double.infinity,
       height: double.infinity,
       gaplessPlayback: true,
@@ -443,7 +490,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
 
   Widget _content(_Layer layer) {
     final weather = layer.media.weather;
-    if (weather != null) return WeatherView(info: weather, forecast: widget.manifest.forecasts[weather.cityId]);
+    if (weather != null) return WeatherView(info: weather, forecast: widget.manifest.forecasts[weather.cityId], still: _lite);
     final deck = layer.deck;
     if (deck != null) {
       // Сон экрана выключает main.dart; остановка одного из видео не должна его вернуть.
@@ -461,6 +508,7 @@ class _PlaylistPlayerState extends State<PlaylistPlayer> with SingleTickerProvid
       key: const ValueKey('html'),
       file: html?.file,
       shown: html != null && !identical(html, _next),
+      lite: _lite,
       onLoaded: () {
         final next = _next;
         if (next != null && next.media.isHtml) _settled(next);

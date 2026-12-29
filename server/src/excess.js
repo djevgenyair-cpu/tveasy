@@ -35,7 +35,7 @@ export function createExcess({ db, license, now = () => Date.now() }) {
 
     /**
      * Манифест экрана с учётом лицензии: build() — обычный манифест. У лишнего экрана после отсрочки он
-     * запоминается и дальше не меняется; звук переключается и у него.
+     * запоминается и дальше не меняется; звук и облегчённый показ переключаются и у него.
      */
     manifest(display, build) {
       const s = state();
@@ -43,7 +43,7 @@ export function createExcess({ db, license, now = () => Date.now() }) {
         if (display.frozen_manifest) db.prepare('UPDATE displays SET frozen_manifest = NULL WHERE id = ?').run(display.id);
         return build();
       }
-      if (display.frozen_manifest) return { ...JSON.parse(display.frozen_manifest), muted: !!display.muted };
+      if (display.frozen_manifest) return { ...JSON.parse(display.frozen_manifest), muted: !!display.muted, lite: !!display.lite };
       const m = build();
       db.prepare('UPDATE displays SET frozen_manifest = ? WHERE id = ?').run(JSON.stringify(m), display.id);
       return m;

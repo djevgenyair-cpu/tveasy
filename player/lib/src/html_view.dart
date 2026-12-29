@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:webview_all/webview_all.dart';
@@ -34,10 +35,11 @@ class LocalPages {
   }
 
   /// Адрес страницы. Доступны только файлы, которые показывались на экране.
-  Uri uriFor(File file) {
+  /// [lite] — страница сама облегчит анимацию, см. html-widget.js на сервере.
+  Uri uriFor(File file, {bool lite = false}) {
     final name = file.uri.pathSegments.last;
     _files[name] = file;
-    return Uri(scheme: 'http', host: '127.0.0.1', port: _server.port, path: name);
+    return Uri(scheme: 'http', host: '127.0.0.1', port: _server.port, path: name, query: lite ? 'lite' : null);
   }
 
   Future<void> _serve(HttpRequest req) async {
@@ -64,12 +66,15 @@ class LocalPages {
 /// Встроенный браузер один на всё время показа: новый на каждый круг плейлиста копил бы память, а экран
 /// работает неделями. Между показами в нём пустая страница, чтобы код не выполнялся за другими файлами.
 class HtmlView extends StatefulWidget {
-  const HtmlView({super.key, required this.file, required this.shown, required this.onLoaded, required this.onFailed});
+  const HtmlView({super.key, required this.file, required this.shown, this.lite = false, required this.onLoaded, required this.onFailed});
 
   final File? file;
 
   /// Страница уже на экране. Пока нет, она загружается под предыдущим файлом.
   final bool shown;
+
+  /// Слабая приставка: страница рисуется мельче и растягивается на экран.
+  final bool lite;
 
   /// Страница загрузилась, её можно показывать.
   final VoidCallback onLoaded;
@@ -80,6 +85,10 @@ class HtmlView extends StatefulWidget {
   @override
   State<HtmlView> createState() => _HtmlViewState();
 }
+
+/// Во сколько раз уменьшить страницу на слабой приставке, чтобы короткая сторона была не больше 720 точек.
+@visibleForTesting
+double liteScale(Size pixels) => pixels.isEmpty ? 1 : math.min(1, 720 / pixels.shortestSide);
 
 class _HtmlViewState extends State<HtmlView> {
   WebViewController? _controller;
@@ -96,7 +105,7 @@ class _HtmlViewState extends State<HtmlView> {
   @override
   void didUpdateWidget(HtmlView old) {
     super.didUpdateWidget(old);
-    if (old.file?.path != widget.file?.path) _open();
+    if (old.file?.path != widget.file?.path || (widget.file != null && old.lite != widget.lite)) _open();
   }
 
   @override
@@ -119,7 +128,7 @@ class _HtmlViewState extends State<HtmlView> {
         }
         final pages = await LocalPages.start();
         final c = _controller ?? await _create();
-        await c.loadRequest(pages.uriFor(file));
+        await c.loadRequest(pages.uriFor(file, lite: widget.lite));
         if (mounted && _controller == null) setState(() => _controller = c);
       } catch (e) {
         if (mounted && file != null) widget.onFailed(e);
@@ -152,6 +161,19 @@ class _HtmlViewState extends State<HtmlView> {
     if (c == null || widget.file == null) return const SizedBox.shrink();
     // На Linux браузер всегда поверх окна: раньше времени он закрыл бы предыдущий файл.
     if (Platform.isLinux && !widget.shown) return const SizedBox.shrink();
-    return ExcludeFocus(child: IgnorePointer(child: SizedBox.expand(child: WebViewWidget(controller: c))));
+    final view = WebViewWidget(controller: c);
+    return ExcludeFocus(
+      child: IgnorePointer(
+        child: SizedBox.expand(
+          // Растягивать страницу умеет только Android: на других системах браузер — отдельное окно или слой.
+          child: !Platform.isAndroid
+              ? view
+              : LayoutBuilder(builder: (context, box) {
+                  final k = widget.lite ? liteScale(box.biggest * MediaQuery.devicePixelRatioOf(context)) : 1.0;
+                  return FittedBox(fit: BoxFit.fill, child: SizedBox(width: box.maxWidth * k, height: box.maxHeight * k, child: view));
+                }),
+        ),
+      ),
+    );
   }
 }

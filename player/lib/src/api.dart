@@ -28,8 +28,9 @@ class Api {
         if (token != null) 'Authorization': 'Bearer $token',
         'X-Player-Platform': Platform.operatingSystem,
         'X-Player-Version': appVersion,
-        // Что плеер умеет, кроме картинок и видео: без этого сервер такие элементы не пришлёт.
-        'X-Player-Features': 'weather html',
+        // Что плеер умеет, кроме картинок и видео: без weather и html сервер такие элементы не пришлёт,
+        // без lite админка попросит обновить плеер на слабой приставке.
+        'X-Player-Features': 'weather html lite',
       };
 
   Map<String, dynamic> _decode(http.Response r) {

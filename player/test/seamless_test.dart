@@ -25,8 +25,9 @@ Map<String, dynamic> _broken(MediaCache cache, int id) {
   return json;
 }
 
-Manifest _manifest(String version, List<Map<String, dynamic>> media) => Manifest.fromJson({
+Manifest _manifest(String version, List<Map<String, dynamic>> media, {bool lite = false}) => Manifest.fromJson({
       'version': version,
+      'lite': lite,
       'displayName': 'Экран',
       'media': media,
       'playlists': [
@@ -97,6 +98,21 @@ void main() {
     final seen = await play(tester, const Duration(seconds: 2));
     expect(seen.where(dark), isEmpty);
     expect(seen.last, blue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('на слабой приставке файлы сменяются сразу, без растворения и чёрных кадров', (tester) async {
+    final media = (await tester.runAsync(() async => [await _picture(cache, 1, red), await _picture(cache, 2, green)]))!;
+    await tester.pumpWidget(app(_manifest('1', media, lite: true), cache));
+    await play(tester, const Duration(seconds: 1));
+    final seen = await play(tester, const Duration(seconds: 12));
+    expect(seen.toSet(), {red, green});
+
+    // Переключение отметки не перезапускает показ.
+    final now = await color(tester);
+    await tester.pumpWidget(app(_manifest('1', media), cache));
+    await tester.pump();
+    expect(await color(tester), now);
     await tester.pumpWidget(const SizedBox());
   });
 }

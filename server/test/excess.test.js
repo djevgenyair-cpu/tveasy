@@ -40,7 +40,7 @@ test('экраны сверх лицензии: отсрочка, показ б�
   assert.equal(s.show(x, 1).version, 'v3', 'экран с лицензией обновляется');
   assert.equal(s.show(x, 3).version, 'v2', 'лишний показывает прежнее');
   s.db.prepare('UPDATE displays SET muted = 1 WHERE id = 3').run();
-  assert.deepEqual(s.show(x, 3), { version: 'v2', muted: true }, 'звук переключается');
+  assert.deepEqual(s.show(x, 3), { version: 'v2', muted: true, lite: false }, 'звук переключается');
 
   s.license.maxDisplays = 2;
   assert.equal(s.show(x, 2).version, 'v3');
