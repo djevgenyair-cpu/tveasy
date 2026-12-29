@@ -125,12 +125,12 @@ site/     сайт tveasy.ru: страница о Плеере и Сервере
 Версия одна на всё — плеер для всех платформ, сервер и установщики — и хранится в файле `VERSION`.
 
 ```bash
-scripts/set-version.sh 0.13.2     # поменять версию везде (pubspec, api.dart, package.json, versionCode Android)
+scripts/set-version.sh 0.13.3     # поменять версию везде (pubspec, api.dart, package.json, versionCode Android)
 scripts/set-version.sh --check    # проверить, что версии совпадают
-git commit -am "Версия 0.13.2" && git push origin HEAD:release/v0.13.2   # собрать и опубликовать выпуск
+git commit -am "Версия 0.13.3" && git push origin HEAD:release/v0.13.3   # собрать и опубликовать выпуск
 ```
 
-Выпуск можно запустить и тегом: `git tag v0.13.2 && git push origin v0.13.2`. Сборка проверяет, что тег
+Выпуск можно запустить и тегом: `git tag v0.13.3 && git push origin v0.13.3`. Сборка проверяет, что тег
 совпадает с `VERSION`, собирает плеер и сервер для всех платформ и публикует их в GitHub Releases.
 
 Выпуск не ждёт пакет для macOS: свободного Mac у GitHub может долго не быть, и `.pkg` добавляется к выпуску, когда соберётся.
@@ -274,7 +274,7 @@ info@tveasy.ru номер сервера: после этого файл с по
 **Server packages** в GitHub Actions и выполните:
 
 ```bash
-sudo apt install ./tveasy-server_0.13.2_amd64.deb
+sudo apt install ./tveasy-server_0.13.3_amd64.deb
 ```
 
 Установщик спросит e-mail (логин) и пароль администратора (пустой пароль — будет создан случайный).
@@ -348,7 +348,7 @@ APK не встанет поверх версии из выпуска. Хран�
 
 ### Android-приставки
 
-Установка: `adb install tveasy-player-0.13.2.apk` или с флешки через файловый менеджер.
+Установка: `adb install tveasy-player-0.13.3.apk` или с флешки через файловый менеджер.
 Релизный APK подписан отладочным ключом — для распространения заведите свой (`android/key.properties`).
 
 **Режим киоска (рекомендуется для вывесок).** Плеер назначается владельцем устройства
@@ -362,7 +362,7 @@ APK не встанет поверх версии из выпуска. Хран�
 аккаунтов Google** (иначе Android откажет):
 
 ```bash
-adb install tveasy-player-0.13.2.apk
+adb install tveasy-player-0.13.3.apk
 adb shell dpm set-device-owner ru.tveasy.player/.TveasyAdminReceiver
 adb shell am start -n ru.tveasy.player/.MainActivity
 ```

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-const appVersion = '0.13.2';
+const appVersion = '0.13.3';
 
 class ApiException implements Exception {
   ApiException(this.status, this.message);
